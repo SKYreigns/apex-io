@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,63 +21,73 @@ class EmpireColor {
   });
 }
 
+/// Phase 1 controlled palette led by Sky Blue (player) & Coral Red (enemy).
 const List<EmpireColor> kEmpireColors = [
   EmpireColor(
-    id: 0, name: 'Crimson',
-    fill: Color(0xFFFF4B6E), light: Color(0xFFFF92A8),
-    deep: Color(0xFFC21E43), rim: Color(0xFFFFD3DC),
+    id: 0, name: 'Sky Blue',
+    fill: Color(0xFF2E9BFF), light: Color(0xFF6EC2FF),
+    deep: Color(0xFF1B6EC2), rim: Color(0xFFD5EEFF),
   ),
   EmpireColor(
-    id: 1, name: 'Sapphire',
-    fill: Color(0xFF2B8CFF), light: Color(0xFF7BC0FF),
-    deep: Color(0xFF1356BA), rim: Color(0xFFCCE7FF),
+    id: 1, name: 'Coral',
+    fill: Color(0xFFFF5A5F), light: Color(0xFFFF9397),
+    deep: Color(0xFFC9383D), rim: Color(0xFFFFD8D9),
   ),
   EmpireColor(
-    id: 2, name: 'Emerald',
-    fill: Color(0xFF19C37D), light: Color(0xFF6FEAB7),
-    deep: Color(0xFF0A8250), rim: Color(0xFFCCF8E6),
+    id: 2, name: 'Amber',
+    fill: Color(0xFFFF9F43), light: Color(0xFFFFC88E),
+    deep: Color(0xFFC96F1A), rim: Color(0xFFFFE9CF),
   ),
   EmpireColor(
-    id: 3, name: 'Sunburst',
-    fill: Color(0xFFFFA726), light: Color(0xFFFFD07A),
-    deep: Color(0xFFC97300), rim: Color(0xFFFFEBC2),
+    id: 3, name: 'Mint',
+    fill: Color(0xFF2CE59B), light: Color(0xFF7BF1C2),
+    deep: Color(0xFF18A86F), rim: Color(0xFFD3FCEB),
   ),
   EmpireColor(
-    id: 4, name: 'Amethyst',
-    fill: Color(0xFF8E5CFF), light: Color(0xFFC3A6FF),
-    deep: Color(0xFF5A2EC7), rim: Color(0xFFE7DAFF),
+    id: 4, name: 'Plum',
+    fill: Color(0xFF8B6CE8), light: Color(0xFFBDABFA),
+    deep: Color(0xFF5D3FC0), rim: Color(0xFFE9E2FF),
   ),
   EmpireColor(
-    id: 5, name: 'Coral',
-    fill: Color(0xFFFF6D4D), light: Color(0xFFFFAA94),
-    deep: Color(0xFFC93E20), rim: Color(0xFFFFDDD4),
+    id: 5, name: 'Teal',
+    fill: Color(0xFF22B8CF), light: Color(0xFF7ADCEE),
+    deep: Color(0xFF0E7C90), rim: Color(0xFFD2F5FA),
   ),
   EmpireColor(
-    id: 6, name: 'Lagoon',
-    fill: Color(0xFF00BCD4), light: Color(0xFF6BE8F6),
-    deep: Color(0xFF007B8E), rim: Color(0xFFCCF7FC),
+    id: 6, name: 'Rose',
+    fill: Color(0xFFEF5DA8), light: Color(0xFFF7A2CD),
+    deep: Color(0xFFB33275), rim: Color(0xFFFDE0EF),
   ),
   EmpireColor(
-    id: 7, name: 'Berry',
-    fill: Color(0xFFEC4899), light: Color(0xFFF99CCB),
-    deep: Color(0xFFAE1B65), rim: Color(0xFFFDD7EA),
+    id: 7, name: 'Slate',
+    fill: Color(0xFF64748B), light: Color(0xFF94A3B8),
+    deep: Color(0xFF334155), rim: Color(0xFFE2E8F0),
   ),
 ];
 
-enum ItemRarity { starter, rare, epic, legendary }
+enum CharacterCategory { animals, objects, fantasy, food, nature }
 
-extension RarityMeta on ItemRarity {
+extension CharacterCategoryMeta on CharacterCategory {
   String get label => switch (this) {
-    ItemRarity.starter => 'STARTER',
-    ItemRarity.rare => 'RARE',
-    ItemRarity.epic => 'EPIC',
-    ItemRarity.legendary => 'LEGEND',
+    CharacterCategory.animals => 'ANIMALS',
+    CharacterCategory.objects => 'OBJECTS',
+    CharacterCategory.fantasy => 'FANTASY',
+    CharacterCategory.food => 'FOOD',
+    CharacterCategory.nature => 'NATURE',
   };
-  Color get color => switch (this) {
-    ItemRarity.starter => const Color(0xFF64748B),
-    ItemRarity.rare => const Color(0xFF2563EB),
-    ItemRarity.epic => const Color(0xFF7C3AED),
-    ItemRarity.legendary => const Color(0xFFD97706),
+  String get singular => switch (this) {
+    CharacterCategory.animals => 'ANIMAL',
+    CharacterCategory.objects => 'OBJECT',
+    CharacterCategory.fantasy => 'FANTASY',
+    CharacterCategory.food => 'FOOD',
+    CharacterCategory.nature => 'NATURE',
+  };
+  Color get chipColor => switch (this) {
+    CharacterCategory.animals => const Color(0xFFFF9F43),
+    CharacterCategory.objects => const Color(0xFF2E9BFF),
+    CharacterCategory.fantasy => const Color(0xFF8B6CE8),
+    CharacterCategory.food => const Color(0xFFFF5A5F),
+    CharacterCategory.nature => const Color(0xFF2CE59B),
   };
 }
 
@@ -84,21 +95,44 @@ class SkinDef {
   final String id;
   final String name;
   final int price;
-  final ItemRarity rarity;
-  const SkinDef(this.id, this.name, this.price, this.rarity);
+  final CharacterCategory category;
+  final String unlockHint;
+  const SkinDef(
+    this.id,
+    this.name,
+    this.price,
+    this.category, {
+    this.unlockHint = '',
+  });
 }
 
+/// Complete 25-character cosmetic-only 2D sprite roster for APEX.io Phase 1.
 const List<SkinDef> kSkins = [
-  SkinDef('apex', 'Apex Commander', 0, ItemRarity.starter),
-  SkinDef('fox', 'Cyber Fox', 0, ItemRarity.starter),
-  SkinDef('cube', 'Jelly Cube', 0, ItemRarity.starter),
-  SkinDef('crown', 'Sun Monarch', 0, ItemRarity.starter),
-  SkinDef('ninja', 'Shadow Ninja', 250, ItemRarity.rare),
-  SkinDef('neko', 'Candy Neko', 300, ItemRarity.rare),
-  SkinDef('shark', 'Reef Shark', 400, ItemRarity.epic),
-  SkinDef('dragon', 'Solar Drake', 450, ItemRarity.epic),
-  SkinDef('astro', 'Star Explorer', 500, ItemRarity.epic),
-  SkinDef('galaxy', 'Nebula Lord', 800, ItemRarity.legendary),
+  SkinDef('fox', 'FOX', 0, CharacterCategory.animals),
+  SkinDef('wolf', 'WOLF', 0, CharacterCategory.animals),
+  SkinDef('tiger', 'TIGER', 0, CharacterCategory.animals),
+  SkinDef('panda', 'PANDA', 0, CharacterCategory.animals),
+  SkinDef('raccoon', 'RACCOON', 450, CharacterCategory.animals, unlockHint: 'N. America'),
+  SkinDef('rabbit', 'RABBIT', 300, CharacterCategory.animals),
+  SkinDef('penguin', 'PENGUIN', 400, CharacterCategory.animals),
+  SkinDef('hammer', 'HAMMER', 0, CharacterCategory.objects),
+  SkinDef('sword', 'SWORD', 0, CharacterCategory.objects),
+  SkinDef('shield', 'SHIELD', 350, CharacterCategory.objects),
+  SkinDef('rocket', 'ROCKET', 0, CharacterCategory.objects),
+  SkinDef('chest', 'CHEST', 450, CharacterCategory.objects),
+  SkinDef('dragon', 'DRAGON', 0, CharacterCategory.fantasy),
+  SkinDef('ghost', 'GHOST', 0, CharacterCategory.fantasy),
+  SkinDef('wizard', 'WIZARD', 550, CharacterCategory.fantasy),
+  SkinDef('knight', 'KNIGHT', 0, CharacterCategory.fantasy),
+  SkinDef('monster', 'MONSTER', 500, CharacterCategory.fantasy),
+  SkinDef('strawberry', 'STRAWBERRY', 400, CharacterCategory.food),
+  SkinDef('burger', 'BURGER', 500, CharacterCategory.food),
+  SkinDef('avocado', 'AVOCADO', 0, CharacterCategory.food),
+  SkinDef('pizza', 'PIZZA', 550, CharacterCategory.food),
+  SkinDef('cactus', 'CACTUS', 600, CharacterCategory.nature),
+  SkinDef('mushroom', 'MUSHROOM', 300, CharacterCategory.nature),
+  SkinDef('tree', 'TREE', 0, CharacterCategory.nature),
+  SkinDef('flower', 'FLOWER', 350, CharacterCategory.nature),
 ];
 
 class PatternDef {
@@ -127,11 +161,11 @@ class TrailDef {
 }
 
 const List<TrailDef> kTrails = [
-  TrailDef('ribbon', 'Clay Ribbon', 'Smooth 3D silk trail', 0),
-  TrailDef('chevron', 'Flow Arrows', 'Moving speed chevrons', 0),
-  TrailDef('electric', 'Storm Arc', 'Crackling sky bolts', 220),
-  TrailDef('ember', 'Solar Ember', 'Molten flame ribbon', 260),
-  TrailDef('frost', 'Glacier Mist', 'Icy crystal shimmer', 260),
+  TrailDef('ribbon', 'Sky Ribbon', 'Smooth beveled trail', 0),
+  TrailDef('wave', 'Wave Trail', 'Coastal bay shimmer', 0),
+  TrailDef('chevron', 'Flow Arrows', 'Moving speed chevrons', 180),
+  TrailDef('frost', 'Frost Trail', 'Icy peak shimmer', 260),
+  TrailDef('ember', 'Solar Ember', 'Desert heat trail', 260),
   TrailDef('rainbow', 'Prism Wave', 'Full spectrum shimmer', 450),
 ];
 
@@ -175,95 +209,351 @@ class WorldBiome {
 
 const List<WorldBiome> kBiomes = [
   WorldBiome(
-    id: 'atlas',
-    name: 'Sunlit Atlas',
-    subtitle: 'Sapphire seas & emerald continents',
-    oceanDeep: Color(0xFF1D74B3),
-    oceanMid: Color(0xFF2B96D4),
-    coastalShallow: Color(0xFF6CD6E8),
-    sandBeach: Color(0xFFF6E0A6),
-    landBase: Color(0xFF8BD17C),
-    landHighlight: Color(0xFFADE494),
-    landShadow: Color(0xFF5CA358),
+    id: 'coast',
+    name: 'Coastal',
+    subtitle: 'Sunlit beaches & turquoise seas',
+    oceanDeep: Color(0xFF2294B8),
+    oceanMid: Color(0xFF3EC6D8),
+    coastalShallow: Color(0xFF9BEBF2),
+    sandBeach: Color(0xFFEAD7B7),
+    landBase: Color(0xFF8FD175),
+    landHighlight: Color(0xFFAADF93),
+    landShadow: Color(0xFF68A653),
     mountainBase: Color(0xFF9BA8A0),
-    mountainSnow: Color(0xFFF8FAFC),
-    treeColor: Color(0xFF4B914B),
-    gridTint: Color(0x22FFFFFF),
-    frameColor: Color(0xFF164D78),
-  ),
-  WorldBiome(
-    id: 'archipelago',
-    name: 'Coral Isles',
-    subtitle: 'Turquoise lagoons & golden palms',
-    oceanDeep: Color(0xFF0E8E9E),
-    oceanMid: Color(0xFF1DB8C4),
-    coastalShallow: Color(0xFF8EF0E6),
-    sandBeach: Color(0xFFFFE5B4),
-    landBase: Color(0xFFA6DC6F),
-    landHighlight: Color(0xFFC8F08D),
-    landShadow: Color(0xFF6BA644),
-    mountainBase: Color(0xFFB5A08B),
-    mountainSnow: Color(0xFFFFF5E6),
-    treeColor: Color(0xFF538E39),
-    gridTint: Color(0x24FFFFFF),
-    frameColor: Color(0xFF0B5D69),
-  ),
-  WorldBiome(
-    id: 'arctic',
-    name: 'Arctic Frost',
-    subtitle: 'Glacial fjords & snow peaks',
-    oceanDeep: Color(0xFF3E6C99),
-    oceanMid: Color(0xFF6194C4),
-    coastalShallow: Color(0xFFBCE4F7),
-    sandBeach: Color(0xFFE1F2FA),
-    landBase: Color(0xFFEAF4FB),
-    landHighlight: Color(0xFFFFFFFF),
-    landShadow: Color(0xFFB5CFE3),
-    mountainBase: Color(0xFF8CA5BD),
-    mountainSnow: Color(0xFFFFFFFF),
-    treeColor: Color(0xFF4F8796),
-    gridTint: Color(0x24FFFFFF),
-    frameColor: Color(0xFF284869),
-  ),
-  WorldBiome(
-    id: 'twilight',
-    name: 'Imperial Dusk',
-    subtitle: 'Golden seas & velvet islands',
-    oceanDeep: Color(0xFF1D2340),
-    oceanMid: Color(0xFF2C3561),
-    coastalShallow: Color(0xFF50609E),
-    sandBeach: Color(0xFFD6B98C),
-    landBase: Color(0xFF538068),
-    landHighlight: Color(0xFF6EA383),
-    landShadow: Color(0xFF335443),
-    mountainBase: Color(0xFF666B85),
-    mountainSnow: Color(0xFFE2E8F0),
-    treeColor: Color(0xFF365E4B),
+    mountainSnow: Color(0xFFFFF8EE),
+    treeColor: Color(0xFF4F9A52),
     gridTint: Color(0x1CFFFFFF),
-    frameColor: Color(0xFF13172B),
-    darkUI: true,
+    frameColor: Color(0xFF1A7898),
+  ),
+  WorldBiome(
+    id: 'meadow',
+    name: 'Meadow',
+    subtitle: 'Warm green plains & sunlit hills',
+    oceanDeep: Color(0xFF2196BC),
+    oceanMid: Color(0xFF41C4DC),
+    coastalShallow: Color(0xFFA3ECF4),
+    sandBeach: Color(0xFFF0DEC1),
+    landBase: Color(0xFF94D672),
+    landHighlight: Color(0xFFB3E694),
+    landShadow: Color(0xFF6AA84F),
+    mountainBase: Color(0xFF8F9E94),
+    mountainSnow: Color(0xFFFFF8EE),
+    treeColor: Color(0xFF498D49),
+    gridTint: Color(0x1CFFFFFF),
+    frameColor: Color(0xFF197595),
+  ),
+  WorldBiome(
+    id: 'forest',
+    name: 'Forest',
+    subtitle: 'Evergreen highlands & timber valleys',
+    oceanDeep: Color(0xFF1D84A8),
+    oceanMid: Color(0xFF36AFC8),
+    coastalShallow: Color(0xFF90DFEC),
+    sandBeach: Color(0xFFE3CEA8),
+    landBase: Color(0xFF79BF68),
+    landHighlight: Color(0xFF97D284),
+    landShadow: Color(0xFF538E48),
+    mountainBase: Color(0xFF7F9085),
+    mountainSnow: Color(0xFFF1F5F9),
+    treeColor: Color(0xFF36733B),
+    gridTint: Color(0x18FFFFFF),
+    frameColor: Color(0xFF156786),
+  ),
+  WorldBiome(
+    id: 'desert',
+    name: 'Desert',
+    subtitle: 'Golden sands & warm canyon mesas',
+    oceanDeep: Color(0xFF2090B0),
+    oceanMid: Color(0xFF3CB9D0),
+    coastalShallow: Color(0xFF9CE7EF),
+    sandBeach: Color(0xFFF5D89B),
+    landBase: Color(0xFFEDC276),
+    landHighlight: Color(0xFFF6D99C),
+    landShadow: Color(0xFFC9974A),
+    mountainBase: Color(0xFFC27F4E),
+    mountainSnow: Color(0xFFF3CFA5),
+    treeColor: Color(0xFF569E54),
+    gridTint: Color(0x20FFFFFF),
+    frameColor: Color(0xFF1A7391),
+  ),
+  WorldBiome(
+    id: 'snow',
+    name: 'Alpine',
+    subtitle: 'Crisp northern peaks & snowfields',
+    oceanDeep: Color(0xFF2E6B99),
+    oceanMid: Color(0xFF4F96C4),
+    coastalShallow: Color(0xFFBDE4F7),
+    sandBeach: Color(0xFFE0EEF6),
+    landBase: Color(0xFFDCEBF5),
+    landHighlight: Color(0xFFF4FAFF),
+    landShadow: Color(0xFFA7C1D6),
+    mountainBase: Color(0xFF8396A8),
+    mountainSnow: Color(0xFFFFFFFF),
+    treeColor: Color(0xFF4B7F88),
+    gridTint: Color(0x22FFFFFF),
+    frameColor: Color(0xFF24547A),
   ),
 ];
 
-class RegionDef {
+/// Stage-based Country status inside a Continent.
+enum CountryStatus { conquered, current, locked }
+
+/// Continent status on the World Map.
+enum ContinentStatus { conquered, active, available, locked }
+
+class CountryStageDef {
+  final String id;
+  final String name;
+  final String code;
+  final String continentId;
+  final int stageIndex; // 0-based sequential order within the continent
+  final String biomeId;
+  final int rivalCount;
+  final double rivalSpeedMul;
+  final int rewardCoins;
+  final int rewardXp;
+  final Offset mapPos; // Normalized 0..1 node position inside Continent Stage Map
+  final bool isCapital;
+
+  const CountryStageDef({
+    required this.id,
+    required this.name,
+    required this.code,
+    required this.continentId,
+    required this.stageIndex,
+    required this.biomeId,
+    required this.rivalCount,
+    required this.rivalSpeedMul,
+    required this.rewardCoins,
+    required this.rewardXp,
+    required this.mapPos,
+    this.isCapital = false,
+  });
+
+  String get difficultyLabel => rivalCount <= 2
+      ? 'Easy'
+      : rivalCount == 3
+          ? 'Easy–Med'
+          : rivalCount == 4
+              ? 'Medium'
+              : rivalCount == 5
+                  ? 'Hard'
+                  : 'Boss';
+}
+
+class ContinentDef {
   final String id;
   final String name;
   final String shortName;
-  final double cx; // Normalized 0..1 inside world map
+  final String biomeId;
+  final double cx;
   final double cy;
-  final double radius;
   final int bonusCoins;
-  const RegionDef(this.id, this.name, this.shortName, this.cx, this.cy, this.radius, this.bonusCoins);
+  final int bonusXp;
+  final String rewardLabel;
+  final String? unlockTrailId;
+  final String? unlockSkinId;
+  final List<CountryStageDef> countries;
+
+  const ContinentDef({
+    required this.id,
+    required this.name,
+    required this.shortName,
+    required this.biomeId,
+    required this.cx,
+    required this.cy,
+    required this.bonusCoins,
+    required this.bonusXp,
+    required this.rewardLabel,
+    this.unlockTrailId,
+    this.unlockSkinId,
+    required this.countries,
+  });
 }
 
-const List<RegionDef> kWorldRegions = [
-  RegionDef('namerica', 'North America', 'N. America', 0.21, 0.34, 0.13, 120),
-  RegionDef('samerica', 'South America', 'S. America', 0.29, 0.69, 0.10, 110),
-  RegionDef('europe', 'Europe', 'Europe', 0.50, 0.27, 0.09, 130),
-  RegionDef('africa', 'Africa', 'Africa', 0.52, 0.59, 0.12, 130),
-  RegionDef('asia', 'Asia', 'Asia', 0.72, 0.34, 0.15, 160),
-  RegionDef('oceania', 'Oceania', 'Oceania', 0.80, 0.71, 0.09, 110),
+/// 6 Real-World Continents with 27 Sequential Country Stages!
+/// Players pick ANY starting continent, start at Country Stage 1, defeat all
+/// rivals (or capture ≥75% of the country landmass) to conquer that country
+/// and unlock the next country stage — conquering the whole continent unlocks
+/// the next continent!
+const List<ContinentDef> kContinentsDef = [
+  ContinentDef(
+    id: 'asia',
+    name: 'ASIA',
+    shortName: 'ASIA',
+    biomeId: 'meadow',
+    cx: 0.73,
+    cy: 0.34,
+    bonusCoins: 650,
+    bonusXp: 220,
+    rewardLabel: 'Wave Trail',
+    unlockTrailId: 'wave',
+    countries: [
+      CountryStageDef(id: 'india', name: 'INDIA', code: 'IN', continentId: 'asia', stageIndex: 0, biomeId: 'meadow', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.22, 0.66)),
+      CountryStageDef(id: 'thailand', name: 'THAILAND', code: 'TH', continentId: 'asia', stageIndex: 1, biomeId: 'coast', rivalCount: 3, rivalSpeedMul: 0.94, rewardCoins: 170, rewardXp: 75, mapPos: Offset(0.39, 0.72)),
+      CountryStageDef(id: 'china', name: 'CHINA', code: 'CN', continentId: 'asia', stageIndex: 2, biomeId: 'forest', rivalCount: 4, rivalSpeedMul: 1.00, rewardCoins: 210, rewardXp: 90, mapPos: Offset(0.51, 0.44)),
+      CountryStageDef(id: 'south_korea', name: 'S. KOREA', code: 'KR', continentId: 'asia', stageIndex: 3, biomeId: 'coast', rivalCount: 4, rivalSpeedMul: 1.04, rewardCoins: 240, rewardXp: 105, mapPos: Offset(0.68, 0.48)),
+      CountryStageDef(id: 'japan', name: 'JAPAN', code: 'JP', continentId: 'asia', stageIndex: 4, biomeId: 'coast', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 320, rewardXp: 130, mapPos: Offset(0.81, 0.34), isCapital: true),
+    ],
+  ),
+  ContinentDef(
+    id: 'europe',
+    name: 'EUROPE',
+    shortName: 'EUROPE',
+    biomeId: 'forest',
+    cx: 0.50,
+    cy: 0.28,
+    bonusCoins: 600,
+    bonusXp: 210,
+    rewardLabel: 'Flow Arrows',
+    unlockTrailId: 'chevron',
+    countries: [
+      CountryStageDef(id: 'uk', name: 'U.K.', code: 'GB', continentId: 'europe', stageIndex: 0, biomeId: 'coast', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.20, 0.36)),
+      CountryStageDef(id: 'france', name: 'FRANCE', code: 'FR', continentId: 'europe', stageIndex: 1, biomeId: 'meadow', rivalCount: 3, rivalSpeedMul: 0.94, rewardCoins: 170, rewardXp: 75, mapPos: Offset(0.37, 0.54)),
+      CountryStageDef(id: 'spain', name: 'SPAIN', code: 'ES', continentId: 'europe', stageIndex: 2, biomeId: 'desert', rivalCount: 3, rivalSpeedMul: 0.98, rewardCoins: 190, rewardXp: 85, mapPos: Offset(0.28, 0.78)),
+      CountryStageDef(id: 'italy', name: 'ITALY', code: 'IT', continentId: 'europe', stageIndex: 3, biomeId: 'coast', rivalCount: 4, rivalSpeedMul: 1.04, rewardCoins: 230, rewardXp: 100, mapPos: Offset(0.60, 0.70)),
+      CountryStageDef(id: 'germany', name: 'GERMANY', code: 'DE', continentId: 'europe', stageIndex: 4, biomeId: 'forest', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 300, rewardXp: 125, mapPos: Offset(0.73, 0.38), isCapital: true),
+    ],
+  ),
+  ContinentDef(
+    id: 'namerica',
+    name: 'N. AMERICA',
+    shortName: 'N. AMERICA',
+    biomeId: 'forest',
+    cx: 0.20,
+    cy: 0.34,
+    bonusCoins: 600,
+    bonusXp: 210,
+    rewardLabel: 'Raccoon',
+    unlockSkinId: 'raccoon',
+    countries: [
+      CountryStageDef(id: 'cuba', name: 'CUBA', code: 'CU', continentId: 'namerica', stageIndex: 0, biomeId: 'coast', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.74, 0.74)),
+      CountryStageDef(id: 'mexico', name: 'MEXICO', code: 'MX', continentId: 'namerica', stageIndex: 1, biomeId: 'desert', rivalCount: 3, rivalSpeedMul: 0.95, rewardCoins: 180, rewardXp: 80, mapPos: Offset(0.36, 0.74)),
+      CountryStageDef(id: 'usa', name: 'USA', code: 'US', continentId: 'namerica', stageIndex: 2, biomeId: 'meadow', rivalCount: 4, rivalSpeedMul: 1.02, rewardCoins: 230, rewardXp: 100, mapPos: Offset(0.50, 0.50)),
+      CountryStageDef(id: 'canada', name: 'CANADA', code: 'CA', continentId: 'namerica', stageIndex: 3, biomeId: 'snow', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 300, rewardXp: 125, mapPos: Offset(0.46, 0.26), isCapital: true),
+    ],
+  ),
+  ContinentDef(
+    id: 'samerica',
+    name: 'S. AMERICA',
+    shortName: 'S. AMERICA',
+    biomeId: 'forest',
+    cx: 0.29,
+    cy: 0.70,
+    bonusCoins: 550,
+    bonusXp: 200,
+    rewardLabel: 'Ember Trail',
+    unlockTrailId: 'ember',
+    countries: [
+      CountryStageDef(id: 'colombia', name: 'COLOMBIA', code: 'CO', continentId: 'samerica', stageIndex: 0, biomeId: 'forest', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.36, 0.26)),
+      CountryStageDef(id: 'peru', name: 'PERU', code: 'PE', continentId: 'samerica', stageIndex: 1, biomeId: 'meadow', rivalCount: 3, rivalSpeedMul: 0.95, rewardCoins: 180, rewardXp: 80, mapPos: Offset(0.24, 0.50)),
+      CountryStageDef(id: 'argentina', name: 'ARGENTINA', code: 'AR', continentId: 'samerica', stageIndex: 2, biomeId: 'snow', rivalCount: 4, rivalSpeedMul: 1.02, rewardCoins: 220, rewardXp: 95, mapPos: Offset(0.44, 0.78)),
+      CountryStageDef(id: 'brazil', name: 'BRAZIL', code: 'BR', continentId: 'samerica', stageIndex: 3, biomeId: 'forest', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 300, rewardXp: 125, mapPos: Offset(0.70, 0.48), isCapital: true),
+    ],
+  ),
+  ContinentDef(
+    id: 'africa',
+    name: 'AFRICA',
+    shortName: 'AFRICA',
+    biomeId: 'desert',
+    cx: 0.52,
+    cy: 0.61,
+    bonusCoins: 650,
+    bonusXp: 220,
+    rewardLabel: 'Frost Trail',
+    unlockTrailId: 'frost',
+    countries: [
+      CountryStageDef(id: 'morocco', name: 'MOROCCO', code: 'MA', continentId: 'africa', stageIndex: 0, biomeId: 'desert', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.26, 0.28)),
+      CountryStageDef(id: 'nigeria', name: 'NIGERIA', code: 'NG', continentId: 'africa', stageIndex: 1, biomeId: 'meadow', rivalCount: 3, rivalSpeedMul: 0.94, rewardCoins: 170, rewardXp: 75, mapPos: Offset(0.32, 0.54)),
+      CountryStageDef(id: 'kenya', name: 'KENYA', code: 'KE', continentId: 'africa', stageIndex: 2, biomeId: 'meadow', rivalCount: 3, rivalSpeedMul: 1.00, rewardCoins: 200, rewardXp: 90, mapPos: Offset(0.68, 0.56)),
+      CountryStageDef(id: 'south_africa', name: 'S. AFRICA', code: 'ZA', continentId: 'africa', stageIndex: 3, biomeId: 'coast', rivalCount: 4, rivalSpeedMul: 1.04, rewardCoins: 240, rewardXp: 105, mapPos: Offset(0.50, 0.82)),
+      CountryStageDef(id: 'egypt', name: 'EGYPT', code: 'EG', continentId: 'africa', stageIndex: 4, biomeId: 'desert', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 320, rewardXp: 130, mapPos: Offset(0.68, 0.28), isCapital: true),
+    ],
+  ),
+  ContinentDef(
+    id: 'oceania',
+    name: 'OCEANIA',
+    shortName: 'OCEANIA',
+    biomeId: 'coast',
+    cx: 0.81,
+    cy: 0.73,
+    bonusCoins: 700,
+    bonusXp: 240,
+    rewardLabel: 'Prism Wave',
+    unlockTrailId: 'rainbow',
+    countries: [
+      CountryStageDef(id: 'fiji', name: 'FIJI', code: 'FJ', continentId: 'oceania', stageIndex: 0, biomeId: 'coast', rivalCount: 2, rivalSpeedMul: 0.88, rewardCoins: 140, rewardXp: 60, mapPos: Offset(0.76, 0.34)),
+      CountryStageDef(id: 'papua_ng', name: 'PAPUA N.G.', code: 'PG', continentId: 'oceania', stageIndex: 1, biomeId: 'forest', rivalCount: 3, rivalSpeedMul: 0.96, rewardCoins: 190, rewardXp: 85, mapPos: Offset(0.46, 0.30)),
+      CountryStageDef(id: 'new_zealand', name: 'N. ZEALAND', code: 'NZ', continentId: 'oceania', stageIndex: 2, biomeId: 'snow', rivalCount: 4, rivalSpeedMul: 1.02, rewardCoins: 230, rewardXp: 100, mapPos: Offset(0.74, 0.74)),
+      CountryStageDef(id: 'australia', name: 'AUSTRALIA', code: 'AU', continentId: 'oceania', stageIndex: 3, biomeId: 'desert', rivalCount: 5, rivalSpeedMul: 1.08, rewardCoins: 320, rewardXp: 130, mapPos: Offset(0.32, 0.64), isCapital: true),
+    ],
+  ),
 ];
+
+/// Flattened lookup of all 27 countries.
+List<CountryStageDef> get kAllCountries => [
+  for (final c in kContinentsDef) ...c.countries,
+];
+
+int get kTotalCountriesCount => kAllCountries.length;
+
+CountryStageDef findCountry(String id) => kAllCountries.firstWhere(
+  (c) => c.id == id,
+  orElse: () => kContinentsDef.first.countries.first,
+);
+
+ContinentDef findContinent(String id) => kContinentsDef.firstWhere(
+  (c) => c.id == id,
+  orElse: () => kContinentsDef.first,
+);
+
+class MatchResult {
+  final String continentId;
+  final String continentName;
+  final String countryId;
+  final String countryName;
+  final int stageNumber;
+  final int totalStages;
+  final bool won;
+  final String reason;
+  final double finalPct;
+  final double peakPct;
+  final int eliminations;
+  final int totalRivals;
+  final int rank;
+  final int coinsEarned;
+  final int xpEarned;
+  final bool countryNewlyConquered;
+  final bool continentJustConquered;
+  final bool worldConquered;
+  final String? nextCountryId;
+  final String? nextCountryName;
+  final List<String> unlockedRewards;
+
+  const MatchResult({
+    required this.continentId,
+    required this.continentName,
+    required this.countryId,
+    required this.countryName,
+    required this.stageNumber,
+    required this.totalStages,
+    required this.won,
+    required this.reason,
+    required this.finalPct,
+    required this.peakPct,
+    required this.eliminations,
+    required this.totalRivals,
+    required this.rank,
+    required this.coinsEarned,
+    required this.xpEarned,
+    required this.countryNewlyConquered,
+    required this.continentJustConquered,
+    required this.worldConquered,
+    this.nextCountryId,
+    this.nextCountryName,
+    required this.unlockedRewards,
+  });
+}
 
 class QuestDef {
   final String id;
@@ -271,65 +561,203 @@ class QuestDef {
   final String desc;
   final int goal;
   final int reward;
-  final String unit;
-  const QuestDef(this.id, this.title, this.desc, this.goal, this.reward, this.unit);
+  final String iconKind; // flag | swords | island | trophy | crown
+  const QuestDef(this.id, this.title, this.desc, this.goal, this.reward, this.iconKind);
 }
 
+/// Stage-based World Conquest missions.
 const List<QuestDef> kQuests = [
-  QuestDef('q_area', 'World Conqueror', 'Hold 20% of the map in one match', 20, 220, '%'),
-  QuestDef('q_kills', 'Trail Hunter', 'Eliminate 3 rivals total', 3, 250, ''),
-  QuestDef('q_combo', 'Chain Tactician', 'Trigger a ×3 capture combo', 3, 180, '×'),
-  QuestDef('q_region', 'Continent Ruler', 'Control a World Region in a match', 1, 260, ''),
-  QuestDef('q_win', 'Grand Champion', 'Win a Blitz or Crown match', 1, 350, ''),
+  QuestDef('m_country1', 'Conquer 1 Country', 'Defeat all rivals or reach 75% area', 1, 150, 'flag'),
+  QuestDef('m_kills', 'Defeat 3 Rivals', 'Cut exposed rival trails', 3, 200, 'swords'),
+  QuestDef('m_area', 'Cover 50% of a Country', 'Expand across half the map', 50, 220, 'island'),
+  QuestDef('m_country3', 'Conquer 3 Countries', 'Advance through continent stages', 3, 300, 'trophy'),
+  QuestDef('m_continent', 'Conquer 1 Continent', 'Clear every country stage in a continent', 1, 500, 'crown'),
 ];
 
-enum GameMode { classic, blitz, crown }
-
-extension GameModeMeta on GameMode {
-  String get label => switch (this) {
-    GameMode.classic => 'Classic',
-    GameMode.blitz => 'Blitz 90s',
-    GameMode.crown => 'Crown 35%',
-  };
-}
-
 class PlayerProfile extends ChangeNotifier {
-  static const _storageKey = 'apex_io_flutter_v1';
+  static const _storageKey = 'apex_io_world_conquest_v3';
+  static const int objectiveChestReward = 350;
 
-  String name = 'Commander';
-  int colorIdx = 0;
-  String skinId = 'apex';
-  String patternId = 'stripes';
+  String name = 'KAI';
+  int colorIdx = 0; // Sky Blue
+  String skinId = 'fox';
+  String patternId = 'gloss';
   String trailId = 'ribbon';
-  String biomeId = 'atlas';
-  GameMode mode = GameMode.classic;
+
+  /// Active continent player selected to conquer.
+  /// `null` means the player still needs to choose their starting (or next!) continent.
+  String? activeContinentId;
+  String? activeCountryId;
+
   int coins = 600;
+  int xp = 0;
   double bestPct = 0.0;
   int totalWins = 0;
+  int totalElims = 0;
   bool muted = false;
+  bool chestClaimed = false;
 
-  Set<String> ownedSkins = {'apex', 'fox', 'cube', 'crown'};
+  /// Starter collection (12/25 unlocked).
+  Set<String> ownedSkins = {
+    'fox', 'wolf', 'tiger', 'panda',
+    'dragon', 'knight', 'ghost', 'rocket',
+    'hammer', 'avocado', 'sword', 'tree',
+  };
   Set<String> ownedPatterns = {'gloss', 'stripes'};
-  Set<String> ownedTrails = {'ribbon', 'chevron'};
-  Set<String> conqueredRegions = {};
+  Set<String> ownedTrails = {'ribbon'};
+
+  /// Permanently conquered countries & continents.
+  Set<String> conqueredCountries = {};
+  Set<String> conqueredContinents = {};
+
   Set<String> claimedQuests = {};
   Map<String, int> questProgress = {
-    'q_area': 0,
-    'q_kills': 0,
-    'q_combo': 0,
-    'q_region': 0,
-    'q_win': 0,
+    'm_country1': 0,
+    'm_kills': 0,
+    'm_area': 0,
+    'm_country3': 0,
+    'm_continent': 0,
   };
 
-  WorldBiome get biome => kBiomes.firstWhere((b) => b.id == biomeId, orElse: () => kBiomes.first);
+  int get level => (xp ~/ 100) + 1;
+  double get levelProgress => (xp % 100) / 100.0;
+
+  bool get needsContinentPick =>
+      activeContinentId == null && conqueredContinents.length < kContinentsDef.length;
+
+  ContinentDef? get activeContinent =>
+      activeContinentId != null ? findContinent(activeContinentId!) : null;
+
+  CountryStageDef? get activeCountry {
+    final cont = activeContinent;
+    if (cont == null) return null;
+    if (activeCountryId != null) {
+      final hit = cont.countries.where((c) => c.id == activeCountryId);
+      if (hit.isNotEmpty) return hit.first;
+    }
+    return nextCountryInContinent(cont.id) ?? cont.countries.last;
+  }
+
+  /// Effective country used as fallback for rendering when on Home before picking.
+  CountryStageDef get displayCountry => activeCountry ?? kContinentsDef.first.countries.first;
+
+  WorldBiome get biome => kBiomes.firstWhere(
+    (b) => b.id == displayCountry.biomeId,
+    orElse: () => kBiomes.first,
+  );
   EmpireColor get color => kEmpireColors[colorIdx.clamp(0, kEmpireColors.length - 1)];
   SkinDef get skin => kSkins.firstWhere((s) => s.id == skinId, orElse: () => kSkins.first);
   PatternDef get pattern => kPatterns.firstWhere((p) => p.id == patternId, orElse: () => kPatterns.first);
   TrailDef get trail => kTrails.firstWhere((t) => t.id == trailId, orElse: () => kTrails.first);
 
-  bool get hasClaimableQuest => kQuests.any(
-    (q) => (questProgress[q.id] ?? 0) >= q.goal && !claimedQuests.contains(q.id),
-  );
+  int conqueredInContinent(String continentId) {
+    final cont = findContinent(continentId);
+    return cont.countries.where((c) => conqueredCountries.contains(c.id)).length;
+  }
+
+  CountryStageDef? nextCountryInContinent(String continentId) {
+    final cont = findContinent(continentId);
+    for (final country in cont.countries) {
+      if (!conqueredCountries.contains(country.id)) return country;
+    }
+    return null;
+  }
+
+  ContinentStatus getContinentStatus(ContinentDef c) {
+    if (conqueredContinents.contains(c.id)) return ContinentStatus.conquered;
+    if (activeContinentId == c.id) return ContinentStatus.active;
+    // When picking starting continent or next continent after completing one:
+    if (activeContinentId == null) return ContinentStatus.available;
+    return ContinentStatus.locked;
+  }
+
+  CountryStatus getCountryStatus(CountryStageDef country) {
+    if (conqueredCountries.contains(country.id)) return CountryStatus.conquered;
+    final contStatus = getContinentStatus(findContinent(country.continentId));
+    if (contStatus != ContinentStatus.active) return CountryStatus.locked;
+    final next = nextCountryInContinent(country.continentId);
+    if (next != null && next.id == country.id) return CountryStatus.current;
+    return CountryStatus.locked;
+  }
+
+  /// Selects a continent to invade (allowed when picking starting/next continent,
+  /// or when inspecting already-conquered/active continent).
+  bool selectContinent(String continentId) {
+    final cont = findContinent(continentId);
+    final status = getContinentStatus(cont);
+    if (status == ContinentStatus.locked) return false;
+    if (status == ContinentStatus.available) {
+      activeContinentId = continentId;
+      activeCountryId = nextCountryInContinent(continentId)?.id ?? cont.countries.first.id;
+      notifyAndSave();
+      return true;
+    }
+    if (status == ContinentStatus.active) {
+      activeCountryId = nextCountryInContinent(continentId)?.id ?? cont.countries.last.id;
+      notifyAndSave();
+      return true;
+    }
+    return true; // Conquered continent can still be browsed/replayed
+  }
+
+  int get completedObjectivesCount => kQuests
+      .where((q) => (questProgress[q.id] ?? 0) >= q.goal)
+      .length;
+
+  bool get hasClaimableQuest =>
+      kQuests.any((q) => (questProgress[q.id] ?? 0) >= q.goal && !claimedQuests.contains(q.id)) ||
+      (completedObjectivesCount >= kQuests.length && !chestClaimed);
+
+  void syncMissionSnapshots() {
+    questProgress['m_country1'] = math.max(questProgress['m_country1'] ?? 0, conqueredCountries.length);
+    questProgress['m_country3'] = math.max(questProgress['m_country3'] ?? 0, conqueredCountries.length);
+    questProgress['m_continent'] = math.max(questProgress['m_continent'] ?? 0, conqueredContinents.length);
+    questProgress['m_kills'] = math.max(questProgress['m_kills'] ?? 0, totalElims);
+  }
+
+  /// Marks `country` as conquered, advances stage pointer sequentially,
+  /// and unlocks continent completion rewards when the last country falls.
+  ({
+    bool countryNewlyConquered,
+    bool continentJustConquered,
+    bool worldConquered,
+    CountryStageDef? nextCountry,
+    List<String> unlocked,
+  }) recordCountryVictory(CountryStageDef country) {
+    final unlocked = <String>[];
+    final newly = conqueredCountries.add(country.id);
+    final cont = findContinent(country.continentId);
+    final remaining = nextCountryInContinent(cont.id);
+
+    bool contJustConquered = false;
+    if (remaining == null && conqueredContinents.add(cont.id)) {
+      contJustConquered = true;
+      coins += cont.bonusCoins;
+      xp += cont.bonusXp;
+      unlocked.add('+${cont.bonusCoins} Coins');
+      if (cont.unlockTrailId != null && ownedTrails.add(cont.unlockTrailId!)) {
+        unlocked.add(cont.rewardLabel);
+      } else if (cont.unlockSkinId != null && ownedSkins.add(cont.unlockSkinId!)) {
+        unlocked.add(cont.rewardLabel);
+      }
+      // Clear activeContinentId so player picks their next continent on World Map!
+      activeContinentId = null;
+      activeCountryId = null;
+    } else if (remaining != null) {
+      activeContinentId = cont.id;
+      activeCountryId = remaining.id;
+      if (newly) unlocked.add('Unlocked: ${remaining.name}');
+    }
+
+    syncMissionSnapshots();
+    return (
+      countryNewlyConquered: newly,
+      continentJustConquered: contJustConquered,
+      worldConquered: conqueredContinents.length >= kContinentsDef.length,
+      nextCountry: remaining,
+      unlocked: unlocked,
+    );
+  }
 
   Future<void> load() async {
     try {
@@ -342,21 +770,31 @@ class PlayerProfile extends ChangeNotifier {
       skinId = (map['skinId'] as String?) ?? skinId;
       patternId = (map['patternId'] as String?) ?? patternId;
       trailId = (map['trailId'] as String?) ?? trailId;
-      biomeId = (map['biomeId'] as String?) ?? biomeId;
+      activeContinentId = map['activeContinentId'] as String?;
+      activeCountryId = map['activeCountryId'] as String?;
       coins = (map['coins'] as int?) ?? coins;
+      xp = (map['xp'] as int?) ?? xp;
       bestPct = ((map['bestPct'] as num?) ?? bestPct).toDouble();
       totalWins = (map['totalWins'] as int?) ?? totalWins;
+      totalElims = (map['totalElims'] as int?) ?? totalElims;
       muted = (map['muted'] as bool?) ?? muted;
+      chestClaimed = (map['chestClaimed'] as bool?) ?? chestClaimed;
       if (map['ownedSkins'] is List) ownedSkins = Set<String>.from(map['ownedSkins'] as List);
       if (map['ownedPatterns'] is List) ownedPatterns = Set<String>.from(map['ownedPatterns'] as List);
       if (map['ownedTrails'] is List) ownedTrails = Set<String>.from(map['ownedTrails'] as List);
-      if (map['conqueredRegions'] is List) conqueredRegions = Set<String>.from(map['conqueredRegions'] as List);
+      if (map['conqueredCountries'] is List) {
+        conqueredCountries = Set<String>.from(map['conqueredCountries'] as List);
+      }
+      if (map['conqueredContinents'] is List) {
+        conqueredContinents = Set<String>.from(map['conqueredContinents'] as List);
+      }
       if (map['claimedQuests'] is List) claimedQuests = Set<String>.from(map['claimedQuests'] as List);
       if (map['questProgress'] is Map) {
         (map['questProgress'] as Map).forEach((k, v) {
           questProgress[k.toString()] = (v as num).toInt();
         });
       }
+      syncMissionSnapshots();
       notifyListeners();
     } catch (_) {}
   }
@@ -370,15 +808,20 @@ class PlayerProfile extends ChangeNotifier {
         'skinId': skinId,
         'patternId': patternId,
         'trailId': trailId,
-        'biomeId': biomeId,
+        'activeContinentId': activeContinentId,
+        'activeCountryId': activeCountryId,
         'coins': coins,
+        'xp': xp,
         'bestPct': bestPct,
         'totalWins': totalWins,
+        'totalElims': totalElims,
         'muted': muted,
+        'chestClaimed': chestClaimed,
         'ownedSkins': ownedSkins.toList(),
         'ownedPatterns': ownedPatterns.toList(),
         'ownedTrails': ownedTrails.toList(),
-        'conqueredRegions': conqueredRegions.toList(),
+        'conqueredCountries': conqueredCountries.toList(),
+        'conqueredContinents': conqueredContinents.toList(),
         'claimedQuests': claimedQuests.toList(),
         'questProgress': questProgress,
       });

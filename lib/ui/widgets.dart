@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'theme.dart';
 
-/// Tactile Play Store 3D pill button with thick bottom bevel & press animation.
+/// Chunky 3D-beveled arcade button with deep navy outline & press ledge.
 class JuiceButton extends StatefulWidget {
   final VoidCallback? onTap;
   final Color color;
@@ -11,6 +12,8 @@ class JuiceButton extends StatefulWidget {
   final double height;
   final double radius;
   final EdgeInsetsGeometry padding;
+  final Color borderColor;
+  final double borderWidth;
 
   const JuiceButton({
     super.key,
@@ -19,8 +22,10 @@ class JuiceButton extends StatefulWidget {
     required this.shadowColor,
     required this.child,
     this.height = 48,
-    this.radius = 18,
-    this.padding = const EdgeInsets.symmetric(horizontal: 20),
+    this.radius = 16,
+    this.padding = const EdgeInsets.symmetric(horizontal: 18),
+    this.borderColor = ApexColors.navy,
+    this.borderWidth = 2.8,
   });
 
   @override
@@ -33,7 +38,7 @@ class _JuiceButtonState extends State<JuiceButton> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
-    final offset = _down ? 1.0 : 4.5;
+    final ledge = _down ? 1.0 : 4.5;
     return GestureDetector(
       onTapDown: enabled ? (_) => setState(() => _down = true) : null,
       onTapUp: enabled ? (_) => setState(() => _down = false) : null,
@@ -45,7 +50,7 @@ class _JuiceButtonState extends State<JuiceButton> {
             }
           : null,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 70),
+        duration: const Duration(milliseconds: 65),
         height: widget.height,
         transform: Matrix4.translationValues(0, _down ? 3.5 : 0, 0),
         decoration: BoxDecoration(
@@ -53,21 +58,24 @@ class _JuiceButtonState extends State<JuiceButton> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color.lerp(widget.color, Colors.white, enabled ? 0.16 : 0.0)!,
+              Color.lerp(widget.color, Colors.white, enabled ? 0.14 : 0.0)!,
               widget.color,
             ],
           ),
           borderRadius: BorderRadius.circular(widget.radius),
-          border: Border.all(color: Colors.white.withValues(alpha: enabled ? 0.45 : 0.18), width: 2),
+          border: Border.all(
+            color: enabled ? widget.borderColor : widget.borderColor.withValues(alpha: 0.45),
+            width: widget.borderWidth,
+          ),
           boxShadow: [
             BoxShadow(
-              color: widget.shadowColor,
-              offset: Offset(0, offset),
+              color: enabled ? widget.shadowColor : widget.shadowColor.withValues(alpha: 0.4),
+              offset: Offset(0, ledge),
               blurRadius: 0,
             ),
-            BoxShadow(
-              color: const Color(0x280F172A),
-              offset: Offset(0, offset + 4),
+            const BoxShadow(
+              color: Color(0x261F2436),
+              offset: Offset(0, 8),
               blurRadius: 10,
             ),
           ],
@@ -83,18 +91,52 @@ class _JuiceButtonState extends State<JuiceButton> {
   }
 }
 
-/// Crisp frosted bright pill badge used throughout the sunlit HUD & Lobby.
+/// Warm cream rounded pill badge with crisp deep-navy border.
 class FrostedPill extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final Color? borderColor;
+  final Color backgroundColor;
   final double radius;
+  final double borderWidth;
 
   const FrostedPill({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
     this.borderColor,
+    this.backgroundColor = ApexColors.cream,
+    this.radius = 18,
+    this.borderWidth = 2.6,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor ?? ApexColors.navy, width: borderWidth),
+        boxShadow: const [
+          BoxShadow(color: Color(0x331F2436), offset: Offset(0, 3.5), blurRadius: 0),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Dark navy top-bar header or coin pill matching all approved screens.
+class NavyPill extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+
+  const NavyPill({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
     this.radius = 18,
   });
 
@@ -103,21 +145,151 @@ class FrostedPill extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.90),
+        color: ApexColors.navy,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor ?? Colors.white, width: 2),
+        border: Border.all(color: ApexColors.navy, width: 2.5),
         boxShadow: const [
-          BoxShadow(color: Color(0x280F172A), offset: Offset(0, 4), blurRadius: 10),
+          BoxShadow(color: Color(0x381F2436), offset: Offset(0, 4), blurRadius: 0),
         ],
       ),
-      child: child,
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
+        child: child,
+      ),
     );
   }
 }
 
-/// Circular cooldown sweep ring for the mobile thumb ability buttons.
+/// Standardized golden coin badge shown top-right across screens.
+class CoinPill extends StatelessWidget {
+  final int coins;
+  const CoinPill({super.key, required this.coins});
+
+  String _format(int n) {
+    final s = n.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      final rev = s.length - i;
+      buf.write(s[i]);
+      if (rev > 1 && rev % 3 == 1) buf.write(',');
+    }
+    return buf.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NavyPill(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: ApexColors.gold,
+              shape: BoxShape.circle,
+              border: Border.all(color: ApexColors.goldDeep, width: 2.2),
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: ApexColors.goldLight, width: 1.8),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _format(coins),
+            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.3),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Square warm-cream back button with crisp chevron arrow.
+class BackSquareButton extends StatelessWidget {
+  final VoidCallback onTap;
+  final double size;
+  const BackSquareButton({super.key, required this.onTap, this.size = 44});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: JuiceButton(
+        height: size,
+        radius: 14,
+        color: ApexColors.cream,
+        shadowColor: const Color(0xFFCCB9A0),
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+        child: const Icon(Icons.chevron_left_rounded, color: ApexColors.navy, size: 30),
+      ),
+    );
+  }
+}
+
+/// Clean outlined display title matching the APEX.io bold logo style.
+class OutlinedTitle extends StatelessWidget {
+  final String text;
+  final double fontSize;
+  final Color fillColor;
+  final Color strokeColor;
+  final double strokeWidth;
+
+  const OutlinedTitle(
+    this.text, {
+    super.key,
+    this.fontSize = 52,
+    this.fillColor = ApexColors.cream,
+    this.strokeColor = ApexColors.navy,
+    this.strokeWidth = 9,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.4,
+            height: 1.0,
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = strokeWidth
+              ..strokeJoin = StrokeJoin.round
+              ..color = strokeColor,
+          ),
+        ),
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.4,
+            height: 1.0,
+            color: fillColor,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Circular cooldown sweep ring (kept for optional future ability mode).
 class RadialCooldownPainter extends CustomPainter {
-  final double progress; // 0 = ready, 1 = full cooldown
+  final double progress;
   final Color color;
   RadialCooldownPainter({required this.progress, required this.color});
 
@@ -130,7 +302,7 @@ class RadialCooldownPainter extends CustomPainter {
       -math.pi / 2,
       math.pi * 2 * progress.clamp(0, 1),
       true,
-      Paint()..color = const Color(0xB30F172A),
+      Paint()..color = const Color(0xB31F2436),
     );
     canvas.drawArc(
       rect.deflate(2),

@@ -8,6 +8,8 @@ import 'render/game_painter.dart';
 import 'ui/armory_sheet.dart';
 import 'ui/hud_overlay.dart';
 import 'ui/lobby_screen.dart';
+import 'ui/missions_sheet.dart';
+import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'ui/world_atlas_sheet.dart';
 
@@ -30,12 +32,13 @@ class ApexIoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'APEX.IO',
+      title: 'APEX.io',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
         fontFamily: 'Roboto',
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2563EB)),
+        scaffoldBackgroundColor: ApexColors.oceanTop,
+        colorScheme: ColorScheme.fromSeed(seedColor: ApexColors.skyBlue),
       ),
       home: GameShell(profile: profile),
     );
@@ -57,8 +60,11 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
 
   bool _showArmory = false;
   bool _showAtlas = false;
+  bool _showMissions = false;
+  bool _showRanks = false;
+  bool _showSettings = false;
+  String? _atlasInitialContinentId;
 
-  // Virtual thumb joystick state
   Offset? _joyOrigin;
   Offset? _joyKnob;
   final FocusNode _focus = FocusNode();
@@ -82,7 +88,6 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
         : ((elapsed - _lastElapsed).inMicroseconds / 1000000.0).clamp(0.001, 0.05);
     _lastElapsed = elapsed;
 
-    // Keyboard steering fallback for desktop/web testing
     if (_engine.phase == MatchPhase.playing && _joyOrigin == null) {
       double kx = 0, ky = 0;
       if (_pressed.contains(LogicalKeyboardKey.arrowUp) || _pressed.contains(LogicalKeyboardKey.keyW)) ky -= 1;
@@ -90,11 +95,10 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
       if (_pressed.contains(LogicalKeyboardKey.arrowLeft) || _pressed.contains(LogicalKeyboardKey.keyA)) kx -= 1;
       if (_pressed.contains(LogicalKeyboardKey.arrowRight) || _pressed.contains(LogicalKeyboardKey.keyD)) kx += 1;
       if (kx != 0 || ky != 0) _engine.steerAngle = math.atan2(ky, kx);
-      _engine.dashInput = _pressed.contains(LogicalKeyboardKey.space) || _pressed.contains(LogicalKeyboardKey.shiftLeft);
+      _engine.dashInput = false;
     }
 
     _engine.tick(dt);
-    // Redraw canvas every frame smoothly
     if (mounted) setState(() {});
   }
 
@@ -107,18 +111,35 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
     super.dispose();
   }
 
+  bool get _anyModalOpen => _showArmory || _showAtlas || _showMissions || _showRanks || _showSettings;
+
+  void _closeAllModals() {
+    setState(() {
+      _showArmory = false;
+      _showAtlas = false;
+      _showMissions = false;
+      _showRanks = false;
+      _showSettings = false;
+    });
+  }
+
+  void _handlePlayFromHome() {
+    if (widget.profile.needsContinentPick) {
+      setState(() {
+        _atlasInitialContinentId = null;
+        _showAtlas = true;
+      });
+    } else {
+      _engine.startMatch();
+    }
+  }
+
   void _handleKey(KeyEvent e) {
     if (e is KeyDownEvent) {
       _pressed.add(e.logicalKey);
-      if (e.logicalKey == LogicalKeyboardKey.keyQ || e.logicalKey == LogicalKeyboardKey.digit1) _engine.triggerEmp();
-      if (e.logicalKey == LogicalKeyboardKey.keyE || e.logicalKey == LogicalKeyboardKey.digit2) _engine.triggerShield();
-      if (e.logicalKey == LogicalKeyboardKey.keyR || e.logicalKey == LogicalKeyboardKey.digit3) _engine.triggerRecall();
       if (e.logicalKey == LogicalKeyboardKey.keyP || e.logicalKey == LogicalKeyboardKey.escape) {
-        if (_showArmory || _showAtlas) {
-          setState(() {
-            _showArmory = false;
-            _showAtlas = false;
-          });
+        if (_anyModalOpen) {
+          _closeAllModals();
         } else {
           _engine.togglePause();
         }
@@ -138,7 +159,7 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Fullscreen Live Illustrated World Atlas Game Canvas
+            // Fullscreen Live Country-Shaped Arena Canvas
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: (d) {
@@ -172,27 +193,33 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
               ),
             ),
 
-            // Lobby Screen
-            if (_engine.phase == MatchPhase.lobby && !_showArmory && !_showAtlas)
+            // Home Screen
+            if (_engine.phase == MatchPhase.lobby && !_anyModalOpen)
               LobbyOverlay(
                 profile: widget.profile,
                 engine: _engine,
-                onPlay: _engine.startMatch,
+                onPlay: _handlePlayFromHome,
                 onOpenArmory: () => setState(() => _showArmory = true),
-                onOpenAtlas: () => setState(() => _showAtlas = true),
+                onOpenAtlas: () => setState(() {
+                  _atlasInitialContinentId = null;
+                  _showAtlas = true;
+                }),
+                onOpenMissions: () => setState(() => _showMissions = true),
+                onOpenRanks: () => setState(() => _showRanks = true),
+                onOpenSettings: () => setState(() => _showSettings = true),
               ),
 
-            // Active Gameplay HUD
+            // Minimal Gameplay HUD
             if (_engine.phase == MatchPhase.playing)
               HudOverlay(engine: _engine, joyOrigin: _joyOrigin, joyKnob: _joyKnob),
 
             // Pause Modal
             if (_engine.phase == MatchPhase.paused) _buildPauseModal(),
 
-            // Game Over / Victory Modal
-            if (_engine.phase == MatchPhase.gameOver && !_showArmory) _buildGameOverModal(),
+            // Match Victory / Results Screen
+            if (_engine.phase == MatchPhase.gameOver && !_anyModalOpen) _buildGameOverModal(),
 
-            // Armory & Skins Modal
+            // HEROES Character Collection
             if (_showArmory)
               ArmorySheet(
                 profile: widget.profile,
@@ -200,13 +227,39 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
                 onClose: () => setState(() => _showArmory = false),
               ),
 
-            // World Conquest Atlas & Quests Modal
+            // Hierarchical World Conquest Map (Continents -> Countries)
             if (_showAtlas)
               WorldAtlasSheet(
                 profile: widget.profile,
                 engine: _engine,
+                initialContinentId: _atlasInitialContinentId,
                 onClose: () => setState(() => _showAtlas = false),
+                onPlayCountry: (countryId) {
+                  setState(() => _showAtlas = false);
+                  _engine.startMatch(countryId: countryId);
+                },
               ),
+
+            // Missions Screen
+            if (_showMissions)
+              MissionsSheet(
+                profile: widget.profile,
+                onClose: () => setState(() => _showMissions = false),
+                onGoPlay: () {
+                  setState(() => _showMissions = false);
+                  _handlePlayFromHome();
+                },
+              ),
+
+            // Ranks Leaderboard
+            if (_showRanks)
+              RanksSheet(
+                profile: widget.profile,
+                onClose: () => setState(() => _showRanks = false),
+              ),
+
+            // Settings Modal
+            if (_showSettings) _buildSettingsModal(),
           ],
         ),
       ),
@@ -215,49 +268,44 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
 
   Widget _buildPauseModal() {
     return Material(
-      color: const Color(0x880B1A30),
+      color: const Color(0x881F2436),
       child: Center(
         child: Container(
           width: 300,
           padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: Colors.white, width: 3.5),
-            boxShadow: const [BoxShadow(color: Color(0x450F172A), blurRadius: 28, offset: Offset(0, 12))],
-          ),
+          decoration: apexCardDecoration(color: ApexColors.cream, radius: 26),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('PAUSED', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              const Text('PAUSED', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: ApexColors.navy)),
               const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
                 child: JuiceButton(
-                  color: const Color(0xFF10B981),
-                  shadowColor: const Color(0xFF047857),
+                  color: ApexColors.mint,
+                  shadowColor: ApexColors.mintDeep,
                   onTap: _engine.togglePause,
-                  child: const Text('RESUME ▶'),
+                  child: const Text('RESUME', style: TextStyle(fontSize: 16)),
                 ),
               ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: JuiceButton(
-                  color: const Color(0xFF2563EB),
-                  shadowColor: const Color(0xFF1D4ED8),
-                  onTap: _engine.startMatch,
-                  child: const Text('RESTART'),
+                  color: ApexColors.skyBlue,
+                  shadowColor: ApexColors.skyBlueDeep,
+                  onTap: () => _engine.startMatch(),
+                  child: const Text('RESTART', style: TextStyle(fontSize: 16)),
                 ),
               ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: JuiceButton(
-                  color: const Color(0xFF64748B),
-                  shadowColor: const Color(0xFF334155),
+                  color: ApexColors.creamDeep,
+                  shadowColor: const Color(0xFFBBA88D),
                   onTap: _engine.returnToLobby,
-                  child: const Text('LOBBY'),
+                  child: const Text('HOME', style: TextStyle(fontSize: 16, color: ApexColors.navy)),
                 ),
               ),
             ],
@@ -267,78 +315,344 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
     );
   }
 
-  Widget _buildGameOverModal() {
-    final won = _engine.runWon;
+  Widget _buildSettingsModal() {
+    final p = widget.profile;
+    final ctrl = TextEditingController(text: p.name);
     return Material(
-      color: const Color(0x880B1A30),
+      color: const Color(0x881F2436),
       child: Center(
         child: Container(
-          width: 390,
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(color: Colors.white, width: 3.5),
-            boxShadow: const [BoxShadow(color: Color(0x450F172A), blurRadius: 28, offset: Offset(0, 12))],
-          ),
+          width: 330,
+          padding: const EdgeInsets.all(20),
+          decoration: apexCardDecoration(color: ApexColors.cream, radius: 26),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                decoration: BoxDecoration(
-                  color: won ? const Color(0xFFFACC15) : widget.profile.color.fill,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-                child: Text(
-                  won ? '🏆 VICTORY!' : 'RANK #${_engine.getPlayerRank()}',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: won ? const Color(0xFF451A03) : Colors.white),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                won ? 'World Conquered!' : 'Eliminated!',
-                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
-              ),
-              Text(_engine.runReason, style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w700)),
-              const SizedBox(height: 14),
               Row(
                 children: [
-                  _resultStat('PEAK AREA', '${_engine.runPeakPct.toStringAsFixed(1)}%', const Color(0xFF2563EB)),
-                  const SizedBox(width: 8),
-                  _resultStat('KILLS', '${_engine.runKills}', const Color(0xFFDC2626)),
-                  const SizedBox(width: 8),
-                  _resultStat('COINS', '+${_engine.runCoins}', const Color(0xFFD97706)),
+                  const Text('SETTINGS', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: ApexColors.navy)),
+                  const Spacer(),
+                  BackSquareButton(size: 36, onTap: () => setState(() => _showSettings = false)),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: ApexColors.ivory,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: ApexColors.navy, width: 2),
+                ),
+                child: TextField(
+                  controller: ctrl,
+                  maxLength: 14,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    border: InputBorder.none,
+                    labelText: 'Player Name',
+                    labelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ApexColors.muted),
+                  ),
+                  onSubmitted: (v) {
+                    p.name = v.trim().isEmpty ? 'KAI' : v.trim().toUpperCase();
+                    p.notifyAndSave();
+                    _engine.syncPlayerCosmetics();
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(
-                    flex: 2,
-                    child: JuiceButton(
-                      color: const Color(0xFF10B981),
-                      shadowColor: const Color(0xFF047857),
-                      onTap: _engine.startMatch,
-                      child: const Text('PLAY AGAIN ▶', style: TextStyle(fontSize: 15)),
+                  const Text('SOUND FX', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: ApexColors.navy)),
+                  const Spacer(),
+                  JuiceButton(
+                    height: 36,
+                    radius: 12,
+                    color: p.muted ? ApexColors.coral : ApexColors.mint,
+                    shadowColor: p.muted ? ApexColors.coralDeep : ApexColors.mintDeep,
+                    onTap: () {
+                      p.muted = !p.muted;
+                      p.notifyAndSave();
+                      setState(() {});
+                    },
+                    child: Text(p.muted ? 'OFF' : 'ON', style: const TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: JuiceButton(
+                  height: 44,
+                  color: ApexColors.skyBlue,
+                  shadowColor: ApexColors.skyBlueDeep,
+                  onTap: () {
+                    p.name = ctrl.text.trim().isEmpty ? 'KAI' : ctrl.text.trim().toUpperCase();
+                    p.notifyAndSave();
+                    _engine.syncPlayerCosmetics();
+                    setState(() => _showSettings = false);
+                  },
+                  child: const Text('SAVE', style: TextStyle(fontSize: 15)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Match Victory / Results Screen showing Country & Continent Stage progression.
+  Widget _buildGameOverModal() {
+    final res = _engine.lastMatchResult;
+    final won = res?.won ?? _engine.runWon;
+    final rank = res?.rank ?? _engine.getPlayerRank();
+    final finalPct = res?.finalPct ?? _engine.runPeakPct;
+    final elims = res?.eliminations ?? _engine.runKills;
+    final totalRivals = res?.totalRivals ?? _engine.currentRivalCount;
+    final coins = res?.coinsEarned ?? _engine.runCoins;
+    final xp = res?.xpEarned ?? _engine.runXp;
+    final countryName = res?.countryName ?? _engine.activeCountry.name;
+    final contName = res?.continentName ?? _engine.activeContinent.name;
+    final contId = res?.continentId ?? _engine.activeContinent.id;
+    final totalStages = res?.totalStages ?? _engine.activeContinent.countries.length;
+    final conqueredInCont = widget.profile.conqueredInContinent(contId);
+    final contWon = res?.continentJustConquered ?? false;
+    final worldWon = res?.worldConquered ?? false;
+    final nextCountryId = res?.nextCountryId;
+    final nextCountryName = res?.nextCountryName;
+
+    final ribbonText = worldWon
+        ? 'WORLD CONQUERED!'
+        : contWon
+            ? '$contName WON!'
+            : (won ? 'COUNTRY WON!' : 'DEFEATED');
+    final primaryBtnLabel = contWon
+        ? 'NEXT CONTINENT'
+        : (won && nextCountryId != null ? 'NEXT COUNTRY' : (won ? 'WORLD MAP' : 'TRY AGAIN'));
+
+    return Material(
+      color: const Color(0x991F2436),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Golden top ribbon banner
+              Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: won ? ApexColors.gold : ApexColors.coral,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: ApexColors.navy, width: 3.2),
+                      boxShadow: const [BoxShadow(color: ApexColors.navy, offset: Offset(0, 4), blurRadius: 0)],
+                    ),
+                    child: OutlinedTitle(
+                      ribbonText,
+                      fontSize: 24,
+                      fillColor: Colors.white,
+                      strokeWidth: 5,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  JuiceButton(
-                    color: const Color(0xFF8B5CF6),
-                    shadowColor: const Color(0xFF6D28D9),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    onTap: () => setState(() => _showArmory = true),
-                    child: const Text('🎨', style: TextStyle(fontSize: 18)),
+                  if (won)
+                    const Positioned(
+                      top: -20,
+                      child: Icon(Icons.workspace_premium_rounded, color: ApexColors.gold, size: 32),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // Main warm cream results card
+              Container(
+                width: 610,
+                padding: const EdgeInsets.all(20),
+                decoration: apexCardDecoration(color: ApexColors.cream, radius: 26),
+                child: Row(
+                  children: [
+                    // Left column: character podium + rank badge
+                    SizedBox(
+                      width: 175,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            height: 155,
+                            child: CustomPaint(
+                              size: Size.infinite,
+                              painter: PodiumPreviewPainter(
+                                color: widget.profile.color,
+                                skinId: widget.profile.skinId,
+                                patternId: widget.profile.patternId,
+                                trailId: widget.profile.trailId,
+                                time: _engine.time,
+                                showBackdrop: false,
+                                victoryPose: won,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: won ? ApexColors.skyBlue : ApexColors.coral,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: ApexColors.navy, width: 2.2),
+                            ),
+                            child: Text(
+                              won ? '$countryName WON' : 'RANK #$rank',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    // Right column: stats + rewards + continent stage progress
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              _resultStat('TERRITORY', '${finalPct.toStringAsFixed(1)}%', ApexColors.navy),
+                              const SizedBox(width: 8),
+                              _resultStat('RIVALS KO', '$elims / $totalRivals', ApexColors.coralDeep),
+                              const SizedBox(width: 8),
+                              _resultStat('STAGE', '${res?.stageNumber ?? 1} / $totalStages', ApexColors.skyBlueDeep),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _rewardPill(Icons.monetization_on_rounded, ApexColors.goldDeep, '+$coins'),
+                              const SizedBox(width: 10),
+                              _rewardPill(Icons.star_rounded, ApexColors.gold, '+$xp XP'),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          // Continent Stage Progression Box
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: ApexColors.ivory,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: ApexColors.navy, width: 2),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  '$contName PROGRESS  •  $conqueredInCont / $totalStages COUNTRIES',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: ApexColors.navy, letterSpacing: 0.4),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: List.generate(totalStages, (i) {
+                                    final cleared = i < conqueredInCont;
+                                    return Expanded(
+                                      child: Container(
+                                        height: 14,
+                                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                                        decoration: BoxDecoration(
+                                          color: cleared ? ApexColors.mint : ApexColors.creamDeep,
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(color: ApexColors.navy, width: 1.8),
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ),
+                                const SizedBox(height: 7),
+                                Text(
+                                  contWon
+                                      ? 'All countries conquered! Choose your next continent.'
+                                      : (won && nextCountryName != null
+                                          ? 'NEXT UNLOCKED: $nextCountryName'
+                                          : 'Conquer $countryName to unlock the next country.'),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: won ? ApexColors.mintDeep : ApexColors.navySoft,
+                                  ),
+                                ),
+                                if (res != null && res.unlockedRewards.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    res.unlockedRewards.join(' • '),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ApexColors.skyBlueDeep),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Bottom action buttons
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 190,
+                    child: JuiceButton(
+                      height: 52,
+                      radius: 16,
+                      color: ApexColors.skyBlue,
+                      shadowColor: ApexColors.skyBlueDeep,
+                      onTap: () {
+                        _engine.returnToLobby();
+                        setState(() {
+                          _atlasInitialContinentId = contWon ? null : contId;
+                          _showAtlas = true;
+                        });
+                      },
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.map_rounded, size: 20, color: Colors.white),
+                          SizedBox(width: 8),
+                          Text('WORLD MAP', style: TextStyle(fontSize: 16)),
+                        ],
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  JuiceButton(
-                    color: const Color(0xFF64748B),
-                    shadowColor: const Color(0xFF334155),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    onTap: _engine.returnToLobby,
-                    child: const Text('🏠', style: TextStyle(fontSize: 18)),
+                  const SizedBox(width: 14),
+                  SizedBox(
+                    width: 210,
+                    child: JuiceButton(
+                      height: 52,
+                      radius: 16,
+                      color: ApexColors.mint,
+                      shadowColor: ApexColors.mintDeep,
+                      onTap: () {
+                        if (contWon) {
+                          _engine.returnToLobby();
+                          setState(() {
+                            _atlasInitialContinentId = null;
+                            _showAtlas = true;
+                          });
+                        } else if (won && nextCountryId != null) {
+                          _engine.startMatch(countryId: nextCountryId);
+                        } else {
+                          _engine.startMatch(countryId: res?.countryId);
+                        }
+                      },
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(primaryBtnLabel, style: const TextStyle(fontSize: 16)),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -351,19 +665,36 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
 
   Widget _resultStat(String label, String val, Color color) => Expanded(
     child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 9),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.5),
+        color: ApexColors.ivory,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: ApexColors.navy, width: 1.8),
       ),
       child: Column(
         children: [
-          Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF64748B))),
+          Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: ApexColors.muted)),
           const SizedBox(height: 2),
           Text(val, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: color)),
         ],
       ),
+    ),
+  );
+
+  Widget _rewardPill(IconData icon, Color color, String text) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF0C2),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: ApexColors.navy, width: 1.8),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 5),
+        Text(text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: ApexColors.navy)),
+      ],
     ),
   );
 }

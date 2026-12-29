@@ -9,15 +9,18 @@ import 'skin_painter.dart';
 class GamePainter extends CustomPainter {
   final GameEngine engine;
   final math.Random _shakeRng = math.Random();
-  List<Path>? _cachedContinents;
+  String? _cachedCountryId;
+  Path? _cachedCountryPath;
 
   GamePainter(this.engine) : super(repaint: null);
 
-  List<Path> _getContinentPaths() {
-    _cachedContinents ??= kContinents
-        .map((c) => c.buildSmoothPath(GameEngine.worldSize))
-        .toList();
-    return _cachedContinents!;
+  Path _getCountryPath() {
+    final id = engine.activeCountry.id;
+    if (_cachedCountryId != id || _cachedCountryPath == null) {
+      _cachedCountryId = id;
+      _cachedCountryPath = buildCountryPath(id, GameEngine.worldSize);
+    }
+    return _cachedCountryPath!;
   }
 
   @override
@@ -44,12 +47,11 @@ class GamePainter extends CustomPainter {
     canvas.scale(scale);
     canvas.translate(-engine.camPos.dx, -engine.camPos.dy);
 
-    // 2. Rounded Illustrated World Atlas Ocean Board
+    // 2. Rounded Illustrated Ocean Board
     final boardRect = RRect.fromRectAndRadius(
       Offset.zero & world,
       const Radius.circular(64),
     );
-    // Board 3D drop edge
     canvas.drawRRect(
       boardRect.shift(const Offset(0, 20)),
       Paint()..color = biome.frameColor.withValues(alpha: 0.72),
@@ -64,7 +66,6 @@ class GamePainter extends CustomPainter {
     ).createShader(Offset.zero & world);
     canvas.drawRect(Offset.zero & world, Paint()..shader = seaGrad);
 
-    // Subtle animated wave crests & latitude/longitude graticule
     final gridPaint = Paint()
       ..color = biome.gridTint
       ..strokeWidth = 1.4;
@@ -80,7 +81,7 @@ class GamePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 2.6
       ..color = Colors.white.withValues(alpha: 0.16);
-    for (var i = 0; i < 24; i++) {
+    for (var i = 0; i < 20; i++) {
       final wx = ((i * 211 + t * 14) % (world.width - 100)) + 50;
       final wy = ((i * 149) % (world.height - 100)) + 50;
       final wp = Path()
@@ -90,94 +91,73 @@ class GamePainter extends CustomPainter {
       canvas.drawPath(wp, wavePaint);
     }
 
-    // Ornate Atlas Compass Rose in the Atlantic Ocean
-    _drawCompassRose(canvas, Offset(world.width * 0.40, world.height * 0.71), 54, t);
+    _drawCompassRose(canvas, Offset(world.width * 0.12, world.height * 0.80), 48, t);
 
-    // 3. Hand-Illustrated Continents & Islands
-    final paths = _getContinentPaths();
-    for (var i = 0; i < kContinents.length; i++) {
-      final c = kContinents[i];
-      final path = paths[i];
+    // 3. The Active Country Landmass (ACTUAL playable arena shape!)
+    final countryPath = _getCountryPath();
 
-      // Shallow turquoise coastal halo glow
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 42
-          ..color = biome.coastalShallow.withValues(alpha: 0.55),
-      );
-      // Warm sandy beach ring
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 14
-          ..color = biome.sandBeach,
-      );
-      // 3D continent cliff shadow thickness
-      canvas.save();
-      canvas.translate(0, 9);
-      canvas.drawPath(path, Paint()..color = biome.landShadow);
-      canvas.restore();
+    // Shallow turquoise coastal halo
+    canvas.drawPath(
+      countryPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 58
+        ..color = biome.coastalShallow.withValues(alpha: 0.55),
+    );
+    // Warm sandy beach ring
+    canvas.drawPath(
+      countryPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 22
+        ..color = biome.sandBeach,
+    );
+    // 3D cliff thickness
+    canvas.save();
+    canvas.translate(0, 14);
+    canvas.drawPath(countryPath, Paint()..color = biome.landShadow);
+    canvas.restore();
 
-      // Sunlit emerald landmass gradient fill
-      final bounds = path.getBounds();
-      final landGrad = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [biome.landHighlight, biome.landBase],
-      ).createShader(bounds);
-      canvas.drawPath(path, Paint()..shader = landGrad);
+    // Sunlit country surface gradient fill
+    final bounds = countryPath.getBounds();
+    final landGrad = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [biome.landHighlight, biome.landBase],
+    ).createShader(bounds);
+    canvas.drawPath(countryPath, Paint()..shader = landGrad);
 
-      // Stylized tiny mountains
-      for (final mp in c.mountains) {
-        _drawMountain(
-          canvas,
-          Offset(mp.dx * world.width, mp.dy * world.height),
-          biome.mountainBase,
-          biome.mountainSnow,
-        );
-      }
-      // Stylized pine forest clusters
-      for (final tp in c.trees) {
-        _drawPine(
-          canvas,
-          Offset(tp.dx * world.width, tp.dy * world.height),
-          biome.treeColor,
-        );
-      }
-    }
+    // Subtle etched coastline ink border
+    canvas.drawPath(
+      countryPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 5.5
+        ..color = const Color(0xFF1F2436).withValues(alpha: 0.35),
+    );
 
-    // Tropical ocean islets
-    for (final islet in kOceanIslets) {
-      final p = Offset(islet.dx * world.width, islet.dy * world.height);
-      canvas.drawCircle(p, 24, Paint()..color = biome.coastalShallow.withValues(alpha: 0.55));
-      canvas.drawCircle(p, 12, Paint()..color = biome.sandBeach);
-      canvas.drawCircle(p, 8, Paint()..color = biome.landBase);
-    }
-
-    // Subtle continent labels etched onto map
-    for (final c in kContinents) {
-      if (c.label.isEmpty) continue;
-      final conquered = engine.activeMatchRegions.contains(c.regionId);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: conquered ? '★ ${c.label}' : c.label,
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 3.0,
-            color: (biome.darkUI ? Colors.white : const Color(0xFF1E3A2F)).withValues(alpha: conquered ? 0.85 : 0.34),
-          ),
+    // Subtle country name watermark etched inside center of landmass
+    final tp = TextPainter(
+      text: TextSpan(
+        text: engine.activeCountry.name,
+        style: TextStyle(
+          fontSize: 44,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 6.0,
+          color: const Color(0xFF1F2436).withValues(alpha: 0.10),
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final pos = Offset(c.labelPos.dx * world.width - tp.width / 2, c.labelPos.dy * world.height - tp.height / 2);
-      tp.paint(canvas, pos);
-    }
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(bounds.center.dx - tp.width / 2, bounds.center.dy - tp.height / 2));
+
+    // Tiny decorative border pine/mountain hints safely inside coastal rim
+    _drawMountain(canvas, Offset(bounds.left + bounds.width * 0.28, bounds.top + bounds.height * 0.24), biome.mountainBase, biome.mountainSnow);
+    _drawPine(canvas, Offset(bounds.left + bounds.width * 0.72, bounds.top + bounds.height * 0.30), biome.treeColor);
+    _drawPine(canvas, Offset(bounds.left + bounds.width * 0.66, bounds.top + bounds.height * 0.74), biome.treeColor);
 
     // 4. Smooth 3D-Extruded Glossy Territory Islands (Marching-Squares + Chaikin!)
     for (final ent in engine.entities) {
@@ -482,7 +462,9 @@ class GamePainter extends CustomPainter {
   bool shouldRepaint(covariant GamePainter oldDelegate) => true;
 }
 
-/// Renders the smooth rounded live World Minimap in the HUD.
+bool phaseShowsCrown(GameEngine engine) => engine.phase == MatchPhase.playing;
+
+/// Renders the circular navy-outlined live World Minimap in the top-right HUD.
 class MinimapPainter extends CustomPainter {
   final GameEngine engine;
   MinimapPainter(this.engine);
@@ -490,19 +472,23 @@ class MinimapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final biome = engine.profile.biome;
-    final rr = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14));
+    final center = Offset(size.width / 2, size.height / 2);
+    final r = math.min(size.width, size.height) / 2;
+    final clip = Path()..addOval(Rect.fromCircle(center: center, radius: r - 2));
+
     canvas.save();
-    canvas.clipRRect(rr);
+    canvas.clipPath(clip);
     canvas.drawRect(Offset.zero & size, Paint()..color = biome.oceanDeep);
 
     final sx = size.width / GameEngine.worldW;
     final sy = size.height / GameEngine.worldH;
     canvas.scale(sx, sy);
 
-    // Subtle continents silhouette
-    for (final c in kContinents) {
-      canvas.drawPath(c.buildSmoothPath(GameEngine.worldSize), Paint()..color = biome.landBase.withValues(alpha: 0.48));
-    }
+    // Exact active country silhouette
+    canvas.drawPath(
+      buildCountryPath(engine.activeCountry.id, GameEngine.worldSize),
+      Paint()..color = biome.landBase,
+    );
 
     // Smooth colored empire blobs
     for (final e in engine.entities) {
@@ -510,36 +496,32 @@ class MinimapPainter extends CustomPainter {
       canvas.drawPath(e.smoothPath, Paint()..color = e.color.fill);
     }
 
-    // Gold beacons
-    for (final b in engine.beacons) {
-      canvas.drawCircle(b.pos, 48, Paint()..color = const Color(0xFFFACC15));
-    }
-
-    // Player dot
+    // Player marker
     final p = engine.player;
     if (p != null && p.alive) {
-      canvas.drawCircle(p.pos, 64, Paint()..color = Colors.white);
-      canvas.drawCircle(p.pos, 42, Paint()..color = p.color.fill);
+      canvas.drawCircle(p.pos, 72, Paint()..color = const Color(0xFFFFF8EE));
+      canvas.drawCircle(p.pos, 48, Paint()..color = p.color.fill);
     }
     canvas.restore();
 
-    canvas.drawRRect(
-      rr,
-      Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5..color = Colors.white.withValues(alpha: 0.85),
-    );
+    // Thick deep-navy ink border + inner cream rim
+    canvas.drawCircle(center, r - 2, Paint()..style = PaintingStyle.stroke..strokeWidth = 4.2..color = const Color(0xFFFFF8EE));
+    canvas.drawCircle(center, r - 1, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = const Color(0xFF1F2436));
   }
 
   @override
   bool shouldRepaint(covariant MinimapPainter oldDelegate) => true;
 }
 
-/// Animated 3D Podium Showcase used in the Lobby & Armory Locker!
+/// Sunlit circular stone-and-grass podium showcase matching Home, Heroes & Victory screens!
 class PodiumPreviewPainter extends CustomPainter {
   final EmpireColor color;
   final String skinId;
   final String patternId;
   final String trailId;
   final double time;
+  final bool showBackdrop;
+  final bool victoryPose;
 
   PodiumPreviewPainter({
     required this.color,
@@ -547,55 +529,79 @@ class PodiumPreviewPainter extends CustomPainter {
     required this.patternId,
     required this.trailId,
     required this.time,
+    this.showBackdrop = true,
+    this.victoryPose = false,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bg = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [const Color(0xFF4FB6FF), const Color(0xFF1E7BC4)],
-    ).createShader(Offset.zero & size);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(20)),
-      Paint()..shader = bg,
+    if (showBackdrop) {
+      final bg = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: const [Color(0xFFBCEBF5), Color(0xFF83D3EA)],
+      ).createShader(Offset.zero & size);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(22)),
+        Paint()..shader = bg,
+      );
+      // Soft rolling green hill
+      final hill = Path()
+        ..moveTo(0, size.height * 0.72)
+        ..quadraticBezierTo(size.width * 0.5, size.height * 0.56, size.width, size.height * 0.72)
+        ..lineTo(size.width, size.height)
+        ..lineTo(0, size.height)
+        ..close();
+      canvas.drawPath(hill, Paint()..color = const Color(0xFF96D678));
+    }
+
+    final cx = size.width * 0.5;
+    final py = size.height * 0.73;
+    final rx = (size.width * 0.38).clamp(52.0, 118.0);
+    final ry = rx * 0.32;
+
+    // Ground shadow
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py + 15), width: rx * 2.12, height: ry * 2.12),
+      Paint()..color = const Color(0x301F2436),
+    );
+    // Stone base ring
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py + 11), width: rx * 2.0, height: ry * 2.0),
+      Paint()..color = const Color(0xFFB5B0A4),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py + 11), width: rx * 2.0, height: ry * 2.0),
+      Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = const Color(0xFF1F2436),
+    );
+    // Stone top rim
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py), width: rx * 2.0, height: ry * 2.0),
+      Paint()..color = const Color(0xFFD8D3C8),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py), width: rx * 2.0, height: ry * 2.0),
+      Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = const Color(0xFF1F2436),
+    );
+    // Inner lush grass disc
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, py), width: rx * 1.72, height: ry * 1.56),
+      Paint()..color = const Color(0xFF9FE07A),
     );
 
-    // Smooth 3D podium island
-    final islandRect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.66),
-      width: size.width * 0.82,
-      height: size.height * 0.36,
-    );
-    final island = RRect.fromRectAndRadius(islandRect, const Radius.circular(28));
-    canvas.drawRRect(island.shift(const Offset(0, 10)), Paint()..color = color.deep);
+    // Character sprite standing upright with subtle idle/victory bounce
+    final bounce = victoryPose ? math.sin(time * 5.2).abs() * 6 : math.sin(time * 2.8) * 2.2;
+    final spriteR = (size.shortestSide * 0.25).clamp(24.0, 56.0);
     canvas.save();
-    canvas.clipRRect(island);
-    canvas.drawRect(islandRect, Paint()..color = color.fill);
-    drawTerritoryPattern(canvas, islandRect, patternId, color);
-    canvas.restore();
-    canvas.drawRRect(island, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = color.rim);
-
-    // Animated ribbon trail
-    final head = Offset(size.width * 0.56, size.height * 0.45 + math.sin(time * 2.6) * 5);
-    drawRibbonTrail(
+    canvas.translate(cx, py - spriteR * 0.72 - bounce);
+    drawSkinPuck(
       canvas,
-      [
-        Offset(size.width * 0.16, size.height * 0.68),
-        Offset(size.width * 0.34, size.height * 0.54 + math.sin(time * 2.6 - 0.8) * 5),
-        Offset(size.width * 0.46, size.height * 0.47 + math.cos(time * 2.6) * 4),
-      ],
-      head,
-      trailId,
+      skinId,
       color,
-      time,
+      radius: spriteR,
+      time: time,
+      squash: victoryPose ? (math.sin(time * 5.2) * 0.14).clamp(0, 1) : math.sin(time * 2.8) * 0.08,
     );
-
-    // Glossy bouncing skin puck
-    canvas.save();
-    canvas.translate(head.dx, head.dy);
-    canvas.rotate(math.sin(time * 1.6) * 0.18);
-    drawSkinPuck(canvas, skinId, color, radius: 34, time: time, squash: (math.sin(time * 3.4) * 0.25).clamp(0, 1));
     canvas.restore();
   }
 

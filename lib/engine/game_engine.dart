@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../data/catalog.dart';
+import '../data/world_map.dart';
 import 'smooth_contour.dart';
 
 enum MatchPhase { lobby, playing, paused, gameOver }
@@ -142,13 +143,14 @@ class GameEngine extends ChangeNotifier {
   static const double worldH = rows * cellSize; // 1440
   static const Size worldSize = Size(worldW, worldH);
   static const int totalCells = cols * rows;
-  static const int totalBots = 7;
-
+  static const bool phase1ClassicOnly = true;
+  static const int totalBots = 6;
   static const double cdEmpMax = 12.0;
   static const double cdShieldMax = 16.0;
   static const double cdRecallMax = 18.0;
 
-  static const _botNames = ['Atlas', 'Vex', 'Nova', 'Kairo', 'Luma', 'Rift', 'Zed', 'Sora', 'Pulse', 'Echo'];
+  static const _botNames = ['Vex', 'Nova', 'Mira', 'Atlas', 'Sora', 'Zed', 'Kairo', 'Luma'];
+  static const _botSkins = ['wolf', 'panda', 'tiger', 'knight', 'dragon', 'raccoon'];
   static const _personalities = ['expander', 'hunter', 'opportunist', 'defender'];
 
   final PlayerProfile profile;
@@ -156,6 +158,8 @@ class GameEngine extends ChangeNotifier {
 
   // Preallocated zero-GC grids
   final Uint8List grid = Uint8List(totalCells);
+  final Uint8List playableMask = Uint8List(totalCells);
+  int playableCells = totalCells;
   final Int32List _compId = Int32List(totalCells);
   final Int32List _stack = Int32List(totalCells);
   final Int32List cellCounts = Int32List(64);
@@ -172,20 +176,22 @@ class GameEngine extends ChangeNotifier {
 
   EmpireEntity? player;
   MatchPhase phase = MatchPhase.lobby;
+  MatchResult? lastMatchResult;
 
   Offset camPos = const Offset(worldW / 2, worldH / 2);
   double camZoom = 0.72;
   double shake = 0;
   double time = 0;
-  double modeTimeLeft = 90;
+  double modeTimeLeft = 180;
   double dangerLevel = 0;
 
   String? bannerText;
-  Color bannerColor = const Color(0xFFFFA726);
+  Color bannerColor = const Color(0xFF2E9BFF);
   double bannerTimer = 0;
 
   int runKills = 0;
   int runCoins = 0;
+  int runXp = 0;
   int runBestCombo = 1;
   double runPeakPct = 0;
   bool runWon = false;
@@ -203,6 +209,12 @@ class GameEngine extends ChangeNotifier {
   GameEngine(this.profile) {
     setupMatch(demo: true);
   }
+
+  CountryStageDef get activeCountry => profile.displayCountry;
+  ContinentDef get activeContinent => findContinent(activeCountry.continentId);
+
+  int get currentRivalCount => activeCountry.rivalCount;
+  int get aliveRivalsCount => entities.where((e) => !e.isPlayer && e.alive).length;
 
   void _hapticLight() {
     if (phase == MatchPhase.playing) HapticFeedback.lightImpact();
@@ -228,15 +240,24 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  void startMatch() {
+  void startMatch({String? countryId}) {
+    if (countryId != null) {
+      final c = findCountry(countryId);
+      profile.activeContinentId = c.continentId;
+      profile.activeCountryId = c.id;
+      profile.save();
+    } else if (profile.activeContinentId == null) {
+      // Ensure a valid country is active when starting directly
+      final fallback = profile.displayCountry;
+      profile.activeContinentId = fallback.continentId;
+      profile.activeCountryId = fallback.id;
+      profile.save();
+    }
+    lastMatchResult = null;
     setupMatch(demo: false);
     phase = MatchPhase.playing;
     _showBanner(
-      profile.mode == GameMode.blitz
-          ? 'BLITZ 90s — CONQUER THE WORLD!'
-          : profile.mode == GameMode.crown
-              ? 'FIRST TO 35% WINS!'
-              : 'CONQUER ALL 6 CONTINENTS!',
+      '${activeCountry.name} — DEFEAT ALL RIVALS!',
       profile.color.fill,
     );
     _hapticMedium();
@@ -275,67 +296,112 @@ class GameEngine extends ChangeNotifier {
 
     runKills = 0;
     runCoins = 0;
+    runXp = 0;
     runBestCombo = 1;
     runPeakPct = 0;
     runWon = false;
     runReason = '';
-    modeTimeLeft = 90;
+    modeTimeLeft = 180;
     dangerLevel = 0;
     shake = 0;
     steerAngle = null;
     dashInput = false;
 
+    _buildCountryMask(activeCountry.id);
+
+    final playerSpawn = _findCountrySpawn(minDist: 0, preferCenter: true);
     player = _spawnEntity(
       isPlayer: true,
-      name: demo ? 'Demo' : profile.name,
+      name: demo ? 'KAI' : profile.name,
       colorIdx: profile.colorIdx,
       skinId: profile.skinId,
       patternId: profile.patternId,
       trailId: profile.trailId,
-      forcedPos: const Offset(worldW * 0.50, worldH * 0.45),
+      forcedPos: playerSpawn,
     );
 
     final usedNames = {player!.name};
-    final spawns = [
-      const Offset(0.20, 0.34), // N America
-      const Offset(0.29, 0.69), // S America
-      const Offset(0.52, 0.62), // Africa
-      const Offset(0.73, 0.34), // Asia
-      const Offset(0.80, 0.71), // Oceania
-      const Offset(0.37, 0.17), // Greenland
-      const Offset(0.66, 0.22), // North Asia
-    ];
-    for (var i = 0; i < totalBots; i++) {
+    final botTotal = currentRivalCount;
+    for (var i = 0; i < botTotal; i++) {
       var bn = _botNames[i % _botNames.length];
-      if (usedNames.contains(bn)) bn = _botNames[(i + 4) % _botNames.length];
+      if (usedNames.contains(bn)) bn = _botNames[(i + 3) % _botNames.length];
       usedNames.add(bn);
-      final sp = spawns[i % spawns.length];
+      final sp = _findCountrySpawn(minDist: 230);
       _spawnEntity(
         isPlayer: false,
         name: bn,
         colorIdx: _pickFreeColor(),
-        forcedPos: Offset(sp.dx * worldW, sp.dy * worldH),
+        skinId: _botSkins[i % _botSkins.length],
+        patternId: 'gloss',
+        trailId: 'ribbon',
+        forcedPos: sp,
       );
     }
 
-    for (var i = 0; i < 4; i++) {
-      _spawnPowerUp();
-    }
-    for (var i = 0; i < 2; i++) {
-      _spawnBeacon();
-    }
-
     camPos = player!.pos;
-    camZoom = demo ? 0.56 : 0.90;
+    camZoom = demo ? 0.54 : 0.84;
     runPeakPct = _pctOf(player!);
     _rebuildDirtyPaths();
   }
 
+  void _buildCountryMask(String countryId) {
+    var count = 0;
+    for (var y = 0; y < rows; y++) {
+      final ny = (y + 0.5) / rows;
+      for (var x = 0; x < cols; x++) {
+        final nx = (x + 0.5) / cols;
+        final inside = pointInCountry(countryId, nx, ny);
+        playableMask[y * cols + x] = inside ? 1 : 0;
+        if (inside) count++;
+      }
+    }
+    playableCells = math.max(1, count);
+  }
+
+  Offset _findCountrySpawn({double minDist = 200, bool preferCenter = false}) {
+    final valid = <Offset>[];
+    for (var y = 2; y < rows - 2; y += 2) {
+      for (var x = 2; x < cols - 2; x += 2) {
+        final idx = y * cols + x;
+        if (playableMask[idx] == 1 &&
+            playableMask[(y - 2) * cols + x] == 1 &&
+            playableMask[(y + 2) * cols + x] == 1 &&
+            playableMask[y * cols + (x - 2)] == 1 &&
+            playableMask[y * cols + (x + 2)] == 1) {
+          valid.add(Offset((x + 0.5) * cellSize, (y + 0.5) * cellSize));
+        }
+      }
+    }
+    if (valid.isEmpty) {
+      return const Offset(worldW * 0.5, worldH * 0.5);
+    }
+    if (preferCenter) {
+      final center = const Offset(worldW * 0.5, worldH * 0.5);
+      valid.sort((a, b) => (a - center).distanceSquared.compareTo((b - center).distanceSquared));
+      return valid.first;
+    }
+    for (var tries = 0; tries < 40; tries++) {
+      final cand = valid[_rng.nextInt(valid.length)];
+      var ok = true;
+      for (final e in entities) {
+        if (e.alive && (e.pos - cand).distance < minDist) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return cand;
+    }
+    return valid[_rng.nextInt(valid.length)];
+  }
+
   int _pickFreeColor() {
     final used = entities.where((e) => e.alive).map((e) => e.colorIdx).toSet();
-    final free = [for (var i = 0; i < kEmpireColors.length; i++) if (!used.contains(i)) i];
-    if (free.isEmpty) return _rng.nextInt(kEmpireColors.length);
-    return free[_rng.nextInt(free.length)];
+    // Prefer Coral Red (1), Amber (2), Plum (4), Mint (3), Teal (5), Rose (6), Slate (7)
+    const order = [1, 2, 4, 3, 5, 6, 7, 0];
+    for (final c in order) {
+      if (!used.contains(c)) return c;
+    }
+    return _rng.nextInt(kEmpireColors.length);
   }
 
   Offset _findSafeSpawn() {
@@ -382,7 +448,7 @@ class GameEngine extends ChangeNotifier {
       trailId: trailId ?? kTrails[_rng.nextInt(kTrails.length)].id,
       pos: pos,
       angle: _rng.nextDouble() * math.pi * 2,
-      baseSpeed: isPlayer ? 205 : 178 + _rng.nextDouble() * 16,
+      baseSpeed: isPlayer ? 205 : (168 + _rng.nextDouble() * 14) * activeCountry.rivalSpeedMul,
       personality: _personalities[_rng.nextInt(_personalities.length)],
     );
     entities.add(ent);
@@ -573,7 +639,7 @@ class GameEngine extends ChangeNotifier {
     if (nextComp > 2) {
       for (var i = 0; i < totalCells; i++) {
         final c = _compId[i];
-        if (c != 0 && c != largestComp) {
+        if (c != 0 && c != largestComp && playableMask[i] == 1) {
           final prev = grid[i];
           if (prev > 0 && prev != eid) {
             cellCounts[prev]--;
@@ -666,42 +732,7 @@ class GameEngine extends ChangeNotifier {
   }
 
   void _checkContinentBonuses() {
-    if (phase != MatchPhase.playing || player == null || !player!.alive) return;
-    final eid = player!.id;
-    for (final reg in kWorldRegions) {
-      if (activeMatchRegions.contains(reg.id)) continue;
-      final cx = (reg.cx * cols).round();
-      final cy = (reg.cy * rows).round();
-      final rad = (reg.radius * rows * 0.85).round();
-      var total = 0;
-      var owned = 0;
-      for (var dy = -rad; dy <= rad; dy++) {
-        final y = cy + dy;
-        if (y < 0 || y >= rows) continue;
-        for (var dx = -rad; dx <= rad; dx++) {
-          final x = cx + dx;
-          if (x < 0 || x >= cols || dx * dx + dy * dy > rad * rad) continue;
-          total++;
-          if (grid[y * cols + x] == eid) owned++;
-        }
-      }
-      if (total > 0 && owned / total >= 0.45) {
-        activeMatchRegions.add(reg.id);
-        final firstTime = !profile.conqueredRegions.contains(reg.id);
-        profile.conqueredRegions.add(reg.id);
-        profile.questProgress['q_region'] = activeMatchRegions.length;
-        _addCoins(reg.bonusCoins);
-        _showBanner(
-          '${reg.name.toUpperCase()} CONQUERED! +${reg.bonusCoins} 🪙',
-          const Color(0xFFF59E0B),
-        );
-        _addFeed(
-          firstTime ? 'NEW: ${player!.name} claimed ${reg.name}!' : '${player!.name} controls ${reg.name}!',
-          const Color(0xFFF59E0B),
-        );
-        _hapticHeavy();
-      }
-    }
+    // Stage-based World Conquest tracks completion in _finishMatch when a country falls.
   }
 
   void _clearEntityTerritory(int entityId) {
@@ -719,44 +750,110 @@ class GameEngine extends ChangeNotifier {
     vic.smoothPath = Path();
 
     shockwaves.add(Shockwave(vic.pos, 145, vic.color.fill));
-    _spawnBurst(vic.pos, vic.color.fill, 34, 300);
+    _spawnBurst(vic.pos, vic.color.fill, 30, 260);
     _clearEntityTerritory(vic.id);
 
     if (killer != null && killer.alive && killer.id != vic.id) {
       killer.kills++;
       killer.energy = 100;
-      killer.turboTimer = math.max(killer.turboTimer, 2.2);
+      if (!phase1ClassicOnly) killer.turboTimer = math.max(killer.turboTimer, 2.2);
       _claimCircle(killer, vic.pos, 2.0);
       _addFeed('${killer.name} $verb ${vic.name}', killer.color.fill);
       if (killer == player && phase == MatchPhase.playing) {
         runKills++;
-        profile.questProgress['q_kills'] = (profile.questProgress['q_kills'] ?? 0) + 1;
-        _addCoins(45);
-        shake = math.max(shake, 9.0);
+        profile.totalElims++;
+        profile.questProgress['m_kills'] = (profile.questProgress['m_kills'] ?? 0) + 1;
+        _addCoins(35);
+        shake = math.max(shake, 8.0);
         _hapticHeavy();
-        _showBanner('KO! ${vic.name.toUpperCase()} +45 🪙', killer.color.fill);
-        popups.add(FloatingPopup(vic.pos, 'KO! +45🪙', const Color(0xFFFACC15), scale: 1.35));
+        _showBanner('ELIMINATED ${vic.name.toUpperCase()}! +35', const Color(0xFFFF5A5F));
+        popups.add(FloatingPopup(vic.pos, 'KO! +35', const Color(0xFFFFD13B), scale: 1.3));
       }
     }
 
-    if (vic == player && phase == MatchPhase.playing) {
-      _hapticHeavy();
-      _finishMatch(false, killer != null ? '${killer.name} $verb you!' : 'Eliminated!');
+    if (phase == MatchPhase.playing) {
+      if (vic == player) {
+        _hapticHeavy();
+        _finishMatch(
+          false,
+          killer != null ? '${killer.name} cut your trail!' : 'Eliminated!',
+          eliminatedEarly: true,
+        );
+      } else if (aliveRivalsCount == 0 && player != null && player!.alive) {
+        _hapticHeavy();
+        _finishMatch(true, 'Defeated all rivals in ${activeCountry.name}!');
+      }
     }
   }
 
-  void _finishMatch(bool won, String reason) {
+  void _finishMatch(bool won, String reason, {bool eliminatedEarly = false}) {
     phase = MatchPhase.gameOver;
     runWon = won;
     runReason = reason;
-    if (won) {
-      _addCoins(140);
-      profile.totalWins++;
-      if (profile.mode == GameMode.blitz || profile.mode == GameMode.crown) {
-        profile.questProgress['q_win'] = 1;
-      }
-    }
+
+    final country = activeCountry;
+    final cont = activeContinent;
+    final rank = won ? 1 : math.max(2, getPlayerRank());
+    final finalPct = (player != null && !eliminatedEarly) ? _pctOf(player!) : 0.0;
+    final payoutCoins = won
+        ? country.rewardCoins + runKills * 20
+        : (15 + runKills * 10 + (runPeakPct * 0.6).round());
+    final payoutXp = won
+        ? country.rewardXp + runKills * 10
+        : (15 + runKills * 5);
+
+    _addCoins(payoutCoins);
+    runXp = payoutXp;
+    profile.xp += payoutXp;
+
+    if (won) profile.totalWins++;
     if (runPeakPct > profile.bestPct) profile.bestPct = runPeakPct;
+    final prevAreaMission = profile.questProgress['m_area'] ?? 0;
+    if (runPeakPct.floor() > prevAreaMission) {
+      profile.questProgress['m_area'] = runPeakPct.floor();
+    }
+
+    bool countryNewlyConquered = false;
+    bool continentJustConquered = false;
+    bool worldConquered = false;
+    CountryStageDef? nextCountry;
+    List<String> unlocked = const [];
+
+    if (won) {
+      final res = profile.recordCountryVictory(country);
+      countryNewlyConquered = res.countryNewlyConquered;
+      continentJustConquered = res.continentJustConquered;
+      worldConquered = res.worldConquered;
+      nextCountry = res.nextCountry;
+      unlocked = res.unlocked;
+    } else {
+      profile.syncMissionSnapshots();
+    }
+
+    lastMatchResult = MatchResult(
+      continentId: cont.id,
+      continentName: cont.name,
+      countryId: country.id,
+      countryName: country.name,
+      stageNumber: country.stageIndex + 1,
+      totalStages: cont.countries.length,
+      won: won,
+      reason: reason,
+      finalPct: eliminatedEarly ? runPeakPct : finalPct,
+      peakPct: runPeakPct,
+      eliminations: runKills,
+      totalRivals: country.rivalCount,
+      rank: rank,
+      coinsEarned: runCoins,
+      xpEarned: runXp,
+      countryNewlyConquered: countryNewlyConquered,
+      continentJustConquered: continentJustConquered,
+      worldConquered: worldConquered,
+      nextCountryId: nextCountry?.id,
+      nextCountryName: nextCountry?.name,
+      unlockedRewards: unlocked,
+    );
+
     profile.save();
     notifyListeners();
   }
@@ -916,18 +1013,18 @@ class GameEngine extends ChangeNotifier {
       _checkContinentBonuses();
     }
 
-    if (phase == MatchPhase.playing && profile.mode == GameMode.blitz) {
+    if (phase == MatchPhase.playing) {
       modeTimeLeft -= dt;
       if (modeTimeLeft <= 0) {
         modeTimeLeft = 0;
         final lb = getLeaderboard();
         final won = lb.isNotEmpty && lb.first == player;
-        _finishMatch(won, won ? "Time's up — you conquered the world!" : "Time's up — #${getPlayerRank()} finish!");
+        _finishMatch(won, won ? 'Time up — you held the most of ${activeCountry.name}!' : 'Time up — try again to conquer ${activeCountry.name}!');
         return;
       }
     }
 
-    // Respawn bots
+    // Respawn bots ONLY during the live lobby demo (NEVER in Country Stage play!)
     var aliveBots = entities.where((e) => !e.isPlayer && e.alive).length;
     for (var i = entities.length - 1; i >= 0; i--) {
       final e = entities[i];
@@ -935,22 +1032,29 @@ class GameEngine extends ChangeNotifier {
         e.respawnTimer -= dt;
         if (e.respawnTimer <= 0) {
           entities.removeAt(i);
-          if (!e.isPlayer && aliveBots < totalBots) {
-            _spawnEntity(
-              isPlayer: false,
-              name: _botNames[_rng.nextInt(_botNames.length)],
-              colorIdx: _pickFreeColor(),
-            );
-            aliveBots++;
-          } else if (e.isPlayer && phase == MatchPhase.lobby) {
-            player = _spawnEntity(
-              isPlayer: true,
-              name: 'Demo',
-              colorIdx: profile.colorIdx,
-              skinId: profile.skinId,
-              patternId: profile.patternId,
-              trailId: profile.trailId,
-            );
+          if (phase == MatchPhase.lobby) {
+            if (!e.isPlayer && aliveBots < currentRivalCount) {
+              _spawnEntity(
+                isPlayer: false,
+                name: _botNames[_rng.nextInt(_botNames.length)],
+                colorIdx: _pickFreeColor(),
+                skinId: _botSkins[_rng.nextInt(_botSkins.length)],
+                patternId: 'gloss',
+                trailId: 'ribbon',
+                forcedPos: _findCountrySpawn(minDist: 200),
+              );
+              aliveBots++;
+            } else if (e.isPlayer) {
+              player = _spawnEntity(
+                isPlayer: true,
+                name: 'KAI',
+                colorIdx: profile.colorIdx,
+                skinId: profile.skinId,
+                patternId: profile.patternId,
+                trailId: profile.trailId,
+                forcedPos: _findCountrySpawn(minDist: 0, preferCenter: true),
+              );
+            }
           }
         }
       }
@@ -1015,10 +1119,21 @@ class GameEngine extends ChangeNotifier {
         if (ent.turboTimer > 0) spd *= 1.32;
         if (ent.freezeTimer > 0) spd *= 0.52;
 
-        ent.pos = Offset(
-          (ent.pos.dx + math.cos(ent.angle) * spd * dt).clamp(24, worldW - 24),
-          (ent.pos.dy + math.sin(ent.angle) * spd * dt).clamp(24, worldH - 24),
-        );
+        final nextX = (ent.pos.dx + math.cos(ent.angle) * spd * dt).clamp(24.0, worldW - 24.0);
+        final nextY = (ent.pos.dy + math.sin(ent.angle) * spd * dt).clamp(24.0, worldH - 24.0);
+        if (playableMask[_cellY(nextY) * cols + _cellX(nextX)] == 1) {
+          ent.pos = Offset(nextX, nextY);
+        } else {
+          // Slide cleanly along country coastline along X or Y axis
+          if (playableMask[_cellY(ent.pos.dy) * cols + _cellX(nextX)] == 1) {
+            ent.pos = Offset(nextX, ent.pos.dy);
+          } else if (playableMask[_cellY(nextY) * cols + _cellX(ent.pos.dx)] == 1) {
+            ent.pos = Offset(ent.pos.dx, nextY);
+          } else {
+            // Gently nudge inward if pushed right up to shoreline
+            ent.angle = math.atan2(worldH / 2 - ent.pos.dy, worldW / 2 - ent.pos.dx);
+          }
+        }
       }
 
       if ((ent.dashing || ent.turboTimer > 0) && _rng.nextDouble() < 0.4) {
@@ -1114,21 +1229,19 @@ class GameEngine extends ChangeNotifier {
       }
     }
 
-    // Crown Mode win check (35%)
-    if (phase == MatchPhase.playing && profile.mode == GameMode.crown) {
-      for (final e in entities) {
-        if (e.alive && _pctOf(e) >= 35.0) {
-          _finishMatch(e == player, e == player ? 'You conquered 35% of the world!' : '${e.name} hit 35% first!');
-          return;
-        }
+    // Country Stage victory: cover >=75% of the country landmass (or defeat all rivals above!)
+    if (phase == MatchPhase.playing && player != null && player!.alive) {
+      if (_pctOf(player!) >= 75.0) {
+        _finishMatch(true, 'Conquered ${activeCountry.name}!');
+        return;
       }
     }
 
     if (phase == MatchPhase.playing && player != null && player!.alive) {
       final p = _pctOf(player!);
       if (p > runPeakPct) runPeakPct = p;
-      final qArea = profile.questProgress['q_area'] ?? 0;
-      if (p.floor() > qArea) profile.questProgress['q_area'] = p.floor();
+      final qArea = profile.questProgress['m_area'] ?? 0;
+      if (p.floor() > qArea) profile.questProgress['m_area'] = p.floor();
     }
 
     // Decay FX
@@ -1215,10 +1328,12 @@ class GameEngine extends ChangeNotifier {
     ent.aiTimer -= dt;
     ent.dashing = false;
 
+    final probeX = (ent.pos.dx + math.cos(ent.angle) * 75).clamp(0.0, worldW - 1.0);
+    final probeY = (ent.pos.dy + math.sin(ent.angle) * 75).clamp(0.0, worldH - 1.0);
+    final nearCoast = playableMask[_cellY(probeY) * cols + _cellX(probeX)] == 0;
     const margin = 120.0;
-    if (ent.pos.dx < margin || ent.pos.dx > worldW - margin || ent.pos.dy < margin || ent.pos.dy > worldH - margin) {
+    if (nearCoast || ent.pos.dx < margin || ent.pos.dx > worldW - margin || ent.pos.dy < margin || ent.pos.dy > worldH - margin) {
       ent.aiTargetAngle = math.atan2(worldH / 2 - ent.pos.dy, worldW / 2 - ent.pos.dx);
-      if (!inOwn && ent.energy > 40) ent.dashing = true;
       return ent.aiTargetAngle;
     }
 

@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import '../data/catalog.dart';
 import '../engine/game_engine.dart';
 import '../render/game_painter.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
+/// Minimal Phase 1 Classic Gameplay HUD matching approved Screen 2:
+/// Top-left compact leaderboard | Top-center % & timer | Top-right minimap + pause
+/// Bottom-left translucent virtual joystick | Bottom-right unobstructed!
 class HudOverlay extends StatelessWidget {
   final GameEngine engine;
   final Offset? joyOrigin;
@@ -19,13 +22,43 @@ class HudOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = engine.player;
-    final pct = p != null ? (engine.cellCounts[p.id] / GameEngine.totalCells * 100) : 0.0;
+    final pct = p != null ? (engine.cellCounts[p.id] / (engine.playableCells > 0 ? engine.playableCells : 1) * 100) : 0.0;
     final lb = engine.getLeaderboard();
-    final rank = engine.getPlayerRank();
+    final mins = (engine.modeTimeLeft ~/ 60).toString().padLeft(2, '0');
+    final secs = (engine.modeTimeLeft.toInt() % 60).toString().padLeft(2, '0');
 
     return Stack(
       children: [
-        // Floating Dynamic Thumb Joystick indicator
+        // Subtle idle virtual joystick hint bottom-left when not dragging
+        if (joyOrigin == null)
+          Positioned(
+            left: 24,
+            bottom: 22,
+            child: IgnorePointer(
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: ApexColors.cream.withValues(alpha: 0.38),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: ApexColors.cream.withValues(alpha: 0.78), width: 3),
+                ),
+                child: Center(
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: ApexColors.skyBlue.withValues(alpha: 0.65),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: ApexColors.cream, width: 2.5),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+        // Dynamic active virtual joystick indicator
         if (joyOrigin != null && joyKnob != null)
           Positioned(
             left: joyOrigin!.dx - 46,
@@ -35,9 +68,9 @@ class HudOverlay extends StatelessWidget {
                 width: 92,
                 height: 92,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
+                  color: ApexColors.cream.withValues(alpha: 0.48),
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.6), width: 2.5),
+                  border: Border.all(color: ApexColors.cream, width: 3),
                 ),
                 child: Center(
                   child: Transform.translate(
@@ -46,9 +79,9 @@ class HudOverlay extends StatelessWidget {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.88),
+                        color: ApexColors.skyBlue,
                         shape: BoxShape.circle,
-                        boxShadow: const [BoxShadow(color: Color(0x330F172A), blurRadius: 6, offset: Offset(0, 3))],
+                        border: Border.all(color: ApexColors.navy, width: 2.2),
                       ),
                     ),
                   ),
@@ -59,326 +92,182 @@ class HudOverlay extends StatelessWidget {
 
         SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Column(
               children: [
-                // Top Row
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Stats + Kill Feed
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            FrostedPill(
-                              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                    // TOP-LEFT: Compact navy leaderboard
+                    Container(
+                      width: 162,
+                      padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+                      decoration: BoxDecoration(
+                        color: ApexColors.navy.withValues(alpha: 0.84),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: ApexColors.navy, width: 2),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'APEX.io',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white70, letterSpacing: 0.6),
+                          ),
+                          const SizedBox(height: 4),
+                          ...lb.take(4).toList().asMap().entries.map((entry) {
+                            final i = entry.key;
+                            final e = entry.value;
+                            final ep = (engine.cellCounts[e.id] / (engine.playableCells > 0 ? engine.playableCells : 1) * 100).toStringAsFixed(1);
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 2.5),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: e.isPlayer ? ApexColors.skyBlue : Colors.transparent,
+                                borderRadius: BorderRadius.circular(7),
+                              ),
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _statCol('AREA', '${pct.toStringAsFixed(1)}%', const Color(0xFF0F172A)),
-                                  _divider(),
-                                  _statCol('KO', '${engine.runKills}', const Color(0xFFDC2626)),
-                                  _divider(),
-                                  _statCol('COINS', '+${engine.runCoins}', const Color(0xFFD97706)),
-                                  if (engine.profile.mode == GameMode.blitz) ...[
-                                    _divider(),
-                                    _statCol(
-                                      'TIME',
-                                      '${engine.modeTimeLeft ~/ 60}:${(engine.modeTimeLeft.toInt() % 60).toString().padLeft(2, '0')}',
-                                      const Color(0xFF2563EB),
+                                  Text(
+                                    '${i + 1}.',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(color: e.color.fill, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1)),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      e.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white),
                                     ),
-                                  ],
+                                  ),
+                                  Text(
+                                    '$ep%',
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white),
+                                  ),
                                 ],
                               ),
-                            ),
-                            if (p != null && p.combo >= 2 && p.comboTimer > 0) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFACC15),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: Colors.white, width: 2),
-                                  boxShadow: const [BoxShadow(color: Color(0xFFB45309), offset: Offset(0, 3), blurRadius: 0)],
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
+
+                    // TOP-CENTER: Country name + Territory % + Rivals Left
+                    Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: ApexColors.skyBlue,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(color: ApexColors.navy, width: 2.8),
+                                boxShadow: const [BoxShadow(color: ApexColors.navy, offset: Offset(0, 3.5), blurRadius: 0)],
+                              ),
+                              child: Text(
+                                '${engine.activeCountry.name}  •  ${pct.toStringAsFixed(1)}%',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  height: 1.05,
                                 ),
-                                child: Text('×${p.combo} COMBO!', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF451A03))),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: ApexColors.coral,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: ApexColors.navy, width: 1.8),
+                                  ),
+                                  child: Text(
+                                    'RIVALS: ${engine.aliveRivalsCount}',
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: ApexColors.cream,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: ApexColors.navy, width: 1.8),
+                                  ),
+                                  child: Text(
+                                    '$mins:$secs',
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (engine.bannerText != null) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: engine.bannerColor,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: ApexColors.navy, width: 2),
+                                ),
+                                child: Text(
+                                  engine.bannerText!,
+                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white),
+                                ),
                               ),
                             ],
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        // Kill Feed
-                        ...engine.feed.take(3).map(
-                          (f) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.85),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border(left: BorderSide(color: f.color, width: 4)),
-                              ),
-                              child: Text(f.text, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    // Top-Center Event Toast
-                    Expanded(
-                      child: Center(
-                        child: engine.bannerText != null
-                            ? Container(
-                                margin: const EdgeInsets.only(top: 2),
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: engine.bannerColor,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white, width: 2.5),
-                                  boxShadow: const [BoxShadow(color: Color(0x330F172A), offset: Offset(0, 4), blurRadius: 8)],
-                                ),
-                                child: Text(
-                                  engine.bannerText!,
-                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.6),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
                       ),
                     ),
 
-                    // Top-Right Ranking + Pause
+                    // TOP-RIGHT: Circular Minimap + Pause button
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        FrostedPill(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Text('TOP 4', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF64748B))),
-                                  const SizedBox(width: 8),
-                                  Text('#$rank', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF2563EB))),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              ...lb.take(4).toList().asMap().entries.map((entry) {
-                                final idx = entry.key;
-                                final e = entry.value;
-                                final ep = (engine.cellCounts[e.id] / GameEngine.totalCells * 100).toStringAsFixed(1);
-                                return SizedBox(
-                                  width: 118,
-                                  child: Row(
-                                    children: [
-                                      Container(width: 8, height: 8, decoration: BoxDecoration(color: e.color.fill, shape: BoxShape.circle)),
-                                      const SizedBox(width: 5),
-                                      Expanded(
-                                        child: Text(
-                                          '${idx == 0 ? '👑 ' : ''}${e.name}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(fontSize: 11, fontWeight: e.isPlayer ? FontWeight.w900 : FontWeight.w700, color: const Color(0xFF0F172A)),
-                                        ),
-                                      ),
-                                      Text('$ep%', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF334155))),
-                                    ],
-                                  ),
-                                );
-                              }),
-                            ],
-                          ),
+                        SizedBox(
+                          width: 96,
+                          height: 96,
+                          child: CustomPaint(painter: MinimapPainter(engine)),
                         ),
                         const SizedBox(width: 8),
-                        JuiceButton(
-                          height: 40,
-                          radius: 14,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          color: const Color(0xFF334155),
-                          shadowColor: const Color(0xFF0F172A),
-                          onTap: engine.togglePause,
-                          child: const Text('⏸', style: TextStyle(fontSize: 16)),
+                        SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: JuiceButton(
+                            height: 44,
+                            radius: 14,
+                            color: ApexColors.cream,
+                            shadowColor: const Color(0xFFCCB9A0),
+                            padding: EdgeInsets.zero,
+                            onTap: engine.togglePause,
+                            child: const Icon(Icons.pause_rounded, color: ApexColors.navy, size: 26),
+                          ),
                         ),
                       ],
                     ),
                   ],
                 ),
-
                 const Spacer(),
-
-                // Bottom Row: Minimap + Ergonomic Circular Thumb Ability Dock
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    // Live World Atlas Minimap
-                    Container(
-                      width: 126,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: const [BoxShadow(color: Color(0x380F172A), offset: Offset(0, 4), blurRadius: 10)],
-                      ),
-                      child: CustomPaint(painter: MinimapPainter(engine)),
-                    ),
-                    const Spacer(),
-                    if (p != null) ...[
-                      _abilityCircle(
-                        icon: '❄',
-                        label: 'EMP',
-                        color: const Color(0xFF0EA5E9),
-                        cd: p.cdEmp,
-                        maxCd: GameEngine.cdEmpMax,
-                        onTap: engine.triggerEmp,
-                      ),
-                      const SizedBox(width: 10),
-                      _abilityCircle(
-                        icon: '🛡',
-                        label: 'SHD',
-                        color: const Color(0xFFF59E0B),
-                        cd: p.cdShield,
-                        maxCd: GameEngine.cdShieldMax,
-                        onTap: engine.triggerShield,
-                      ),
-                      const SizedBox(width: 10),
-                      _abilityCircle(
-                        icon: '🌀',
-                        label: 'WRP',
-                        color: const Color(0xFF8B5CF6),
-                        cd: p.cdRecall,
-                        maxCd: GameEngine.cdRecallMax,
-                        onTap: engine.triggerRecall,
-                      ),
-                      const SizedBox(width: 12),
-                      // Primary large circular Dash / Boost thumb button
-                      GestureDetector(
-                        onTapDown: (_) => engine.dashInput = true,
-                        onTapUp: (_) => engine.dashInput = false,
-                        onTapCancel: () => engine.dashInput = false,
-                        child: SizedBox(
-                          width: 78,
-                          height: 78,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              CustomPaint(
-                                size: const Size(78, 78),
-                                painter: RadialCooldownPainter(progress: 1 - (p.energy / 100), color: const Color(0xFF10B981)),
-                              ),
-                              Container(
-                                width: 68,
-                                height: 68,
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [Color(0xFF34D399), Color(0xFF059669)],
-                                  ),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 3),
-                                  boxShadow: const [BoxShadow(color: Color(0xFF047857), offset: Offset(0, 4), blurRadius: 0)],
-                                ),
-                                child: const Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text('⚡', style: TextStyle(fontSize: 22, height: 1.0)),
-                                    Text('BOOST', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
               ],
             ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _statCol(String label, String val, Color color) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF64748B))),
-      Text(val, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: color, height: 1.05)),
-    ],
-  );
-
-  Widget _divider() => Container(width: 1.5, height: 26, margin: const EdgeInsets.symmetric(horizontal: 10), color: const Color(0xFFE2E8F0));
-
-  Widget _abilityCircle({
-    required String icon,
-    required String label,
-    required Color color,
-    required double cd,
-    required double maxCd,
-    required VoidCallback onTap,
-  }) {
-    final ready = cd <= 0;
-    return GestureDetector(
-      onTap: ready ? onTap : null,
-      child: SizedBox(
-        width: 58,
-        height: 58,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2.8),
-                boxShadow: const [BoxShadow(color: Color(0x380F172A), offset: Offset(0, 4), blurRadius: 4)],
-              ),
-              child: ready
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(icon, style: const TextStyle(fontSize: 18, height: 1.0)),
-                        Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white)),
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            if (!ready)
-              ClipOval(
-                child: SizedBox(
-                  width: 58,
-                  height: 58,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Container(color: const Color(0x8A0F172A)),
-                      CustomPaint(
-                        size: const Size(58, 58),
-                        painter: RadialCooldownPainter(progress: cd / maxCd, color: Colors.white),
-                      ),
-                      Text(
-                        cd < 1 ? cd.toStringAsFixed(1) : '${cd.ceil()}',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          shadows: [Shadow(color: Color(0xAA000000), blurRadius: 4)],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
