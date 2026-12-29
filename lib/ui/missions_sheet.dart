@@ -349,9 +349,9 @@ class RanksSheet extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            _summaryChip('CONTINENTS', '${profile.conqueredContinents.length} / ${kContinentsDef.length}', ApexColors.skyBlue),
+                            _summaryChip('CONTINENTS', '${profile.totalContinentsUnlocked} / 6', ApexColors.skyBlue),
                             const SizedBox(width: 8),
-                            _summaryChip('COUNTRIES', '${profile.conqueredCountries.length} / $kTotalCountriesCount', ApexColors.mintDeep),
+                            _summaryChip('COUNTRIES', '${profile.totalCountriesConquered} / ${profile.worldDb?.countries.length ?? 197}', ApexColors.mintDeep),
                             const SizedBox(width: 8),
                             _summaryChip('BEST AREA', '${profile.bestPct.toStringAsFixed(1)}%', ApexColors.goldDeep),
                           ],

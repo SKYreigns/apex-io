@@ -2,22 +2,23 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../data/catalog.dart';
-import '../data/world_map.dart';
+import '../data/conquest_manager.dart';
+import '../data/ownership_mask.dart';
+import '../data/world_database.dart';
 import '../engine/game_engine.dart';
-import '../render/skin_painter.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Hierarchical World Conquest Atlas:
-///   Level 1: 6 Real-World Continents (pick starting continent, unlock next after conquering!)
-///   Level 2: Sequential Country Stage Map inside the selected continent
-///   Card: Country Stage Preview showing the exact playable country silhouette & objective.
+/// Interactive Real-World Global Conquest Map backed by Natural Earth 50m (197 countries + Antarctica).
+/// Supports smooth pan & zoom, actual shared-arc borders, persistent partial ownership fills,
+/// continent area-weighted progress bars (75% unlock threshold), searchable country list
+/// (keeps Singapore, Monaco, Malta, Vatican, etc. always accessible), and real neighbor links!
 class WorldAtlasSheet extends StatefulWidget {
   final PlayerProfile profile;
   final GameEngine engine;
   final VoidCallback onClose;
   final ValueChanged<String> onPlayCountry;
-  final String? initialContinentId;
+  final String? initialCountryId;
 
   const WorldAtlasSheet({
     super.key,
@@ -25,7 +26,7 @@ class WorldAtlasSheet extends StatefulWidget {
     required this.engine,
     required this.onClose,
     required this.onPlayCountry,
-    this.initialContinentId,
+    this.initialCountryId,
   });
 
   @override
@@ -33,220 +34,396 @@ class WorldAtlasSheet extends StatefulWidget {
 }
 
 class _WorldAtlasSheetState extends State<WorldAtlasSheet> {
-  String? _openContinentId;
+  final TransformationController _tx = TransformationController();
+  final TextEditingController _searchCtrl = TextEditingController();
   String? _selectedCountryId;
-  String? _lockedToast;
+  String? _filterContinentId;
+  bool _showSearch = false;
+  double _currentZoom = 1.0;
 
   @override
   void initState() {
     super.initState();
-    _openContinentId = widget.initialContinentId ?? widget.profile.activeContinentId;
-    if (_openContinentId != null) {
-      final cont = findContinent(_openContinentId!);
-      _selectedCountryId = widget.profile.nextCountryInContinent(cont.id)?.id ?? cont.countries.first.id;
+    _selectedCountryId = widget.initialCountryId ?? widget.profile.conquest?.selectedCountryId;
+    _tx.addListener(_onZoomChange);
+  }
+
+  void _onZoomChange() {
+    final z = _tx.value.getMaxScaleOnAxis();
+    if ((z - _currentZoom).abs() > 0.12 && mounted) {
+      setState(() => _currentZoom = z);
     }
   }
 
-  void _showLockedHint(String msg) {
-    HapticFeedback.lightImpact();
-    setState(() => _lockedToast = msg);
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted && _lockedToast == msg) setState(() => _lockedToast = null);
+  @override
+  void dispose() {
+    _tx.removeListener(_onZoomChange);
+    _tx.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _selectAndFocus(CountryRecord country, Size mapSize) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedCountryId = country.id;
+      _showSearch = false;
     });
+    widget.profile.conquest?.selectedCountryId = country.id;
+    widget.profile.conquest?.selectedContinentId = country.continentId;
+    widget.profile.save();
+  }
+
+  void _focusContinent(ContinentRecord cont) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _filterContinentId = cont.id;
+    });
+    // Pick a nice representative zoomed transform if map is rendered
+    final db = widget.profile.worldDb;
+    if (db == null) return;
+    final list = db.countriesInContinent(cont.id);
+    if (list.isNotEmpty) {
+      final cm = widget.profile.conquest;
+      final firstOpen = list.firstWhere(
+        (c) => !(cm?.conqueredCountries.contains(c.id) ?? false),
+        orElse: () => list.first,
+      );
+      setState(() => _selectedCountryId = firstOpen.id);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.profile;
-    final openCont = _openContinentId != null ? findContinent(_openContinentId!) : null;
-    final selectedCountry = (openCont != null && _selectedCountryId != null)
-        ? openCont.countries.firstWhere((c) => c.id == _selectedCountryId, orElse: () => openCont.countries.first)
-        : null;
+    final db = widget.profile.worldDb;
+    final cm = widget.profile.conquest;
+    if (db == null || cm == null) {
+      return Material(
+        color: ApexColors.oceanBottom,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(color: Colors.white),
+              const SizedBox(height: 12),
+              const Text('Loading World Atlas...', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 14),
+              JuiceButton(
+                color: ApexColors.cream,
+                shadowColor: ApexColors.navy,
+                onTap: widget.onClose,
+                child: const Text('BACK', style: TextStyle(color: ApexColors.navy)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final selected = _selectedCountryId != null ? db.countryById(_selectedCountryId!) : null;
+    final conquestContinents = db.conquestContinents;
 
     return Material(
       color: ApexColors.oceanBottom,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // === LEVEL 1: WORLD CONTINENTS VIEW ===
-          if (openCont == null)
-            LayoutBuilder(
-              builder: (ctx, box) => Stack(
-                children: [
-                  CustomPaint(
-                    size: Size(box.maxWidth, box.maxHeight),
-                    painter: _WorldContinentsPainter(profile: p),
+          // Zoomable / Pannable Real-World Topology-Preserved Map
+          LayoutBuilder(
+            builder: (ctx, box) {
+              final mapSize = Size(box.maxWidth, box.maxHeight);
+              return InteractiveViewer(
+                transformationController: _tx,
+                minScale: 1.0,
+                maxScale: 9.0,
+                boundaryMargin: const EdgeInsets.all(140),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (d) {
+                    final nx = d.localPosition.dx / mapSize.width;
+                    final ny = d.localPosition.dy / mapSize.height;
+                    final hit = db.hitTestWorld(nx, ny);
+                    if (hit != null) {
+                      _selectAndFocus(hit, mapSize);
+                    } else if (_selectedCountryId != null) {
+                      setState(() => _selectedCountryId = null);
+                    }
+                  },
+                  child: Stack(
+                    children: [
+                      CustomPaint(
+                        size: mapSize,
+                        painter: _GlobalWorldMapPainter(
+                          db: db,
+                          conquest: cm,
+                          selectedCountryId: _selectedCountryId,
+                          zoom: _currentZoom,
+                        ),
+                      ),
+                      // Small country clickable pins at medium/high zoom
+                      for (final c in db.countries)
+                        if (c.isSmall && _currentZoom >= 1.6)
+                          Positioned(
+                            left: c.cx * mapSize.width - 7,
+                            top: c.cy * mapSize.height - 7,
+                            child: GestureDetector(
+                              onTap: () => _selectAndFocus(c, mapSize),
+                              child: Container(
+                                width: 14,
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: cm.conqueredCountries.contains(c.id)
+                                      ? ApexColors.skyBlue
+                                      : (cm.isCountryUnlocked(c.id) ? ApexColors.gold : const Color(0xFF94A3B8)),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: ApexColors.navy, width: 1.5),
+                                ),
+                              ),
+                            ),
+                          ),
+                      // Non-overlapping continent labels at low zoom
+                      if (_currentZoom < 2.2)
+                        for (final cont in conquestContinents)
+                          _buildContinentMapTag(cont, db, cm, mapSize),
+                      // Antarctica label (separate non-conquest 7th continent)
+                      if (_currentZoom < 2.6)
+                        Positioned(
+                          left: mapSize.width * 0.42,
+                          top: mapSize.height * 0.90,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: ApexColors.cream.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: ApexColors.navy, width: 1.2),
+                            ),
+                            child: const Text(
+                              'ANTARCTICA • Polar Landmark',
+                              style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w900, color: ApexColors.navySoft),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  for (final cont in kContinentsDef)
-                    _buildContinentPin(cont, box.maxWidth, box.maxHeight, p),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
+          ),
 
-          // === LEVEL 2: CONTINENT SEQUENTIAL COUNTRY STAGES ===
-          if (openCont != null)
-            LayoutBuilder(
-              builder: (ctx, box) => Stack(
-                children: [
-                  // Softly tinted ocean + continent stage route backdrop
-                  CustomPaint(
-                    size: Size(box.maxWidth, box.maxHeight),
-                    painter: _ContinentStageMapPainter(
-                      continent: openCont,
-                      profile: p,
-                      selectedCountryId: _selectedCountryId,
-                    ),
-                  ),
-                  // Interactive Country silhouette stage nodes
-                  for (final country in openCont.countries)
-                    _buildCountryStageNode(
-                      country,
-                      selectedCountry?.id == country.id,
-                      selectedCountry != null ? box.maxWidth * 0.62 : box.maxWidth,
-                      box.maxHeight,
-                      p,
-                    ),
-                ],
-              ),
-            ),
-
-          // === TOP HUD ===
+          // Top HUD Bar
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Column(
                 children: [
                   Row(
                     children: [
-                      BackSquareButton(
-                        onTap: () {
-                          if (openCont != null) {
-                            setState(() {
-                              _openContinentId = null;
-                              _selectedCountryId = null;
-                            });
-                          } else {
-                            widget.onClose();
-                          }
-                        },
+                      BackSquareButton(onTap: widget.onClose),
+                      const SizedBox(width: 8),
+                      const NavyPill(
+                        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        child: Text('WORLD MAP', style: TextStyle(fontSize: 15, letterSpacing: 0.6)),
                       ),
-                      const SizedBox(width: 10),
-                      NavyPill(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      const SizedBox(width: 8),
+                      FrostedPill(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         child: Text(
-                          openCont != null ? openCont.name : 'WORLD CONQUEST',
-                          style: const TextStyle(fontSize: 16, letterSpacing: 0.7),
+                          '${cm.conqueredCountries.length}/${db.countries.length} Countries • ${cm.globalCompletionPct.toStringAsFixed(1)}%',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: ApexColors.navy),
                         ),
                       ),
                       const Spacer(),
-                      FrostedPill(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        child: Column(
+                      JuiceButton(
+                        height: 40,
+                        radius: 13,
+                        color: _showSearch ? ApexColors.gold : ApexColors.cream,
+                        shadowColor: const Color(0xFFCCB9A0),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        onTap: () => setState(() => _showSearch = !_showSearch),
+                        child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              openCont != null
-                                  ? '${p.conqueredInContinent(openCont.id)} / ${openCont.countries.length} COUNTRIES'
-                                  : (p.needsContinentPick
-                                      ? 'PICK A STARTING CONTINENT'
-                                      : 'CONTINENTS: ${p.conqueredContinents.length} / ${kContinentsDef.length}'),
-                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: ApexColors.navy),
-                            ),
-                            const SizedBox(height: 4),
-                            SizedBox(
-                              width: 158,
-                              height: 9,
-                              child: Row(
-                                children: List.generate(
-                                  openCont != null ? openCont.countries.length : kContinentsDef.length,
-                                  (i) {
-                                    final filled = openCont != null
-                                        ? i < p.conqueredInContinent(openCont.id)
-                                        : i < p.conqueredContinents.length;
-                                    return Expanded(
-                                      child: Container(
-                                        margin: const EdgeInsets.symmetric(horizontal: 1),
-                                        decoration: BoxDecoration(
-                                          color: filled ? ApexColors.skyBlue : ApexColors.navySoft,
-                                          borderRadius: BorderRadius.circular(3),
-                                          border: Border.all(color: ApexColors.navy, width: 1),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
+                            Icon(Icons.search_rounded, color: ApexColors.navy, size: 19),
+                            SizedBox(width: 4),
+                            Text('COUNTRIES', style: TextStyle(fontSize: 10.5, color: ApexColors.navy)),
                           ],
                         ),
                       ),
-                      const Spacer(),
-                      CoinPill(coins: p.coins),
+                      const SizedBox(width: 8),
+                      CoinPill(coins: widget.profile.coins),
                     ],
                   ),
-                  if (_lockedToast != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: ApexColors.navy,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: ApexColors.gold, width: 2),
-                      ),
-                      child: Text(
-                        _lockedToast!,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: ApexColors.goldLight),
-                      ),
-                    ),
-                  ],
                   const Spacer(),
-                  // Bottom Legend
-                  Align(
-                    alignment: Alignment.bottomLeft,
-                    child: FrostedPill(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  // Compact Continent Progress Strip (bottom)
+                  if (!_showSearch)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: openCont == null
-                            ? const [
-                                _LegendDot(color: ApexColors.skyBlue, label: 'CONQUERED'),
-                                SizedBox(width: 12),
-                                _LegendDot(color: ApexColors.gold, label: 'AVAILABLE'),
-                                SizedBox(width: 12),
-                                _LegendDot(color: Color(0xFF94A3B8), label: 'LOCKED'),
-                              ]
-                            : const [
-                                _LegendDot(color: ApexColors.skyBlue, label: 'WON'),
-                                SizedBox(width: 12),
-                                _LegendDot(color: ApexColors.gold, label: 'CURRENT STAGE'),
-                                SizedBox(width: 12),
-                                _LegendDot(color: Color(0xFF94A3B8), label: 'LOCKED'),
-                              ],
+                        children: [
+                          for (final cont in conquestContinents)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: _ContinentChip(
+                                cont: cont,
+                                pct: cm.continentCompletionPct(cont.id),
+                                conquered: cm.conqueredCountInContinent(cont.id),
+                                unlocked: cm.isContinentUnlocked(cont.id),
+                                active: _filterContinentId == cont.id,
+                                onTap: () => _focusContinent(cont),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
 
-          // === RIGHT-SIDE COUNTRY STAGE CARD ===
-          if (openCont != null && selectedCountry != null)
+          // Right-Side Country Detail Card
+          if (selected != null && !_showSearch)
             SafeArea(
               child: Align(
                 alignment: Alignment.centerRight,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 18, top: 64, bottom: 18),
-                  child: _CountryStageCard(
-                    continent: openCont,
-                    country: selectedCountry,
-                    status: p.getCountryStatus(selectedCountry),
-                    onPlay: () {
-                      p.activeContinentId = openCont.id;
-                      p.activeCountryId = selectedCountry.id;
-                      p.save();
-                      widget.onPlayCountry(selectedCountry.id);
-                    },
+                  padding: const EdgeInsets.only(right: 14, top: 62, bottom: 68),
+                  child: _CountryDetailCard(
+                    db: db,
+                    cm: cm,
+                    country: selected,
+                    onClose: () => setState(() => _selectedCountryId = null),
+                    onSelectNeighbor: (n) => setState(() => _selectedCountryId = n.id),
+                    onEnterCountry: () => widget.onPlayCountry(selected.id),
+                  ),
+                ),
+              ),
+            ),
+
+          // Searchable Country List Drawer (ensures ALL 197 incl. small countries are 1 tap away!)
+          if (_showSearch)
+            SafeArea(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  width: 340,
+                  margin: const EdgeInsets.fromLTRB(0, 62, 14, 14),
+                  padding: const EdgeInsets.all(14),
+                  decoration: apexCardDecoration(color: ApexColors.cream, radius: 22),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 38,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: ApexColors.ivory,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: ApexColors.navy, width: 2),
+                              ),
+                              child: TextField(
+                                controller: _searchCtrl,
+                                onChanged: (_) => setState(() {}),
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: ApexColors.navy),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  hintText: 'Search 197 countries (e.g. Singapore)...',
+                                  hintStyle: TextStyle(fontSize: 11.5, color: ApexColors.muted),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            onPressed: () => setState(() => _showSearch = false),
+                            icon: const Icon(Icons.close_rounded, color: ApexColors.navy),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _searchFilterPill('ALL', null),
+                            for (final cont in conquestContinents) ...[
+                              const SizedBox(width: 4),
+                              _searchFilterPill(cont.name.split(' ').first, cont.id),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: Builder(
+                          builder: (_) {
+                            final hits = db.searchCountries(_searchCtrl.text, continentId: _filterContinentId);
+                            return ListView.separated(
+                              itemCount: hits.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 5),
+                              itemBuilder: (_, i) {
+                                final c = hits[i];
+                                final unlocked = cm.isCountryUnlocked(c.id);
+                                final pct = cm.countryPermanentPct(c.id);
+                                final won = cm.conqueredCountries.contains(c.id);
+                                return GestureDetector(
+                                  onTap: () => _selectAndFocus(c, const Size(1280, 720)),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: won
+                                          ? const Color(0xFFDFF0FF)
+                                          : (unlocked ? ApexColors.ivory : const Color(0xFFE7E8EC)),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: won ? ApexColors.skyBlue : ApexColors.navy,
+                                        width: won ? 2.2 : 1.5,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Text(c.flagEmoji, style: const TextStyle(fontSize: 18)),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                c.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                              ),
+                                              Text(
+                                                '${db.continentById(c.continentId)?.name ?? ''} • ${c.difficultyLabel}',
+                                                style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: ApexColors.muted),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (!unlocked)
+                                          const Icon(Icons.lock_rounded, size: 15, color: ApexColors.muted)
+                                        else
+                                          Text(
+                                            '${pct.toStringAsFixed(0)}%',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                              color: won ? ApexColors.skyBlueDeep : ApexColors.navy,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -256,97 +433,66 @@ class _WorldAtlasSheetState extends State<WorldAtlasSheet> {
     );
   }
 
-  Widget _buildContinentPin(ContinentDef cont, double w, double h, PlayerProfile p) {
-    final status = p.getContinentStatus(cont);
-    final conquered = p.conqueredInContinent(cont.id);
-    final total = cont.countries.length;
+  Widget _searchFilterPill(String label, String? contId) {
+    final active = _filterContinentId == contId;
+    return GestureDetector(
+      onTap: () => setState(() => _filterContinentId = contId),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? ApexColors.navy : ApexColors.ivory,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: ApexColors.navy, width: 1.5),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: active ? Colors.white : ApexColors.navy),
+        ),
+      ),
+    );
+  }
 
-    final badgeColor = switch (status) {
-      ContinentStatus.conquered => ApexColors.skyBlue,
-      ContinentStatus.active => ApexColors.gold,
-      ContinentStatus.available => ApexColors.goldLight,
-      ContinentStatus.locked => const Color(0xFFCBD5E1),
+  Widget _buildContinentMapTag(
+    ContinentRecord cont,
+    WorldDatabase db,
+    ConquestManager cm,
+    Size mapSize,
+  ) {
+    final pos = switch (cont.id) {
+      'north_america' => const Offset(0.19, 0.25),
+      'south_america' => const Offset(0.28, 0.63),
+      'europe' => const Offset(0.50, 0.20),
+      'africa' => const Offset(0.52, 0.50),
+      'asia' => const Offset(0.73, 0.25),
+      'oceania' => const Offset(0.82, 0.65),
+      _ => const Offset(0.5, 0.9),
     };
-    final subText = switch (status) {
-      ContinentStatus.conquered => '$conquered/$total • WON',
-      ContinentStatus.active => '$conquered/$total • ACTIVE',
-      ContinentStatus.available => 'START HERE',
-      ContinentStatus.locked => 'LOCKED',
-    };
+    final unlocked = cm.isContinentUnlocked(cont.id);
+    final pct = cm.continentCompletionPct(cont.id);
 
     return Positioned(
-      left: (cont.cx * w - 66).clamp(8, math.max(8, w - 136)),
-      top: (cont.cy * h - 22).clamp(68, math.max(68, h - 84)),
+      left: (pos.dx * mapSize.width - 52).clamp(4, math.max(4, mapSize.width - 110)),
+      top: (pos.dy * mapSize.height - 14).clamp(52, math.max(52, mapSize.height - 90)),
       child: GestureDetector(
-        onTap: () {
-          if (status == ContinentStatus.locked) {
-            final active = p.activeContinent;
-            _showLockedHint(
-              active != null ? 'Conquer ${active.name} first to unlock ${cont.name}!' : 'Continent locked',
-            );
-            return;
-          }
-          p.selectContinent(cont.id);
-          HapticFeedback.selectionClick();
-          setState(() {
-            _openContinentId = cont.id;
-            _selectedCountryId = p.nextCountryInContinent(cont.id)?.id ?? cont.countries.last.id;
-          });
-        },
+        onTap: () => _focusContinent(cont),
         child: Container(
-          width: 132,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
-            color: badgeColor,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: ApexColors.navy, width: 2.4),
-            boxShadow: const [BoxShadow(color: ApexColors.navy, offset: Offset(0, 3.5), blurRadius: 0)],
+            color: unlocked ? ApexColors.cream.withValues(alpha: 0.92) : const Color(0xFFD5DCE4).withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ApexColors.navy, width: 1.6),
           ),
-          child: Column(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (status == ContinentStatus.conquered)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 4),
-                      child: Icon(Icons.workspace_premium_rounded, size: 15, color: ApexColors.goldLight),
-                    )
-                  else if (status == ContinentStatus.locked)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 4),
-                      child: Icon(Icons.lock_rounded, size: 13, color: ApexColors.navySoft),
-                    )
-                  else if (status == ContinentStatus.available || status == ContinentStatus.active)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 4),
-                      child: Icon(Icons.flag_rounded, size: 14, color: ApexColors.navy),
-                    ),
-                  Flexible(
-                    child: Text(
-                      cont.shortName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w900,
-                        color: status == ContinentStatus.conquered ? Colors.white : ApexColors.navy,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                subText,
-                style: TextStyle(
-                  fontSize: 9.0,
-                  fontWeight: FontWeight.w900,
-                  color: status == ContinentStatus.conquered
-                      ? Colors.white.withValues(alpha: 0.92)
-                      : ApexColors.navySoft,
+              if (!unlocked)
+                const Padding(
+                  padding: EdgeInsets.only(right: 3),
+                  child: Icon(Icons.lock_rounded, size: 10, color: ApexColors.navySoft),
                 ),
+              Text(
+                '${cont.name.split(' ').first} ${pct.toStringAsFixed(0)}%',
+                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: ApexColors.navy),
               ),
             ],
           ),
@@ -354,253 +500,335 @@ class _WorldAtlasSheetState extends State<WorldAtlasSheet> {
       ),
     );
   }
-
-  Widget _buildCountryStageNode(
-    CountryStageDef country,
-    bool isSelected,
-    double areaW,
-    double areaH,
-    PlayerProfile p,
-  ) {
-    final status = p.getCountryStatus(country);
-    final x = country.mapPos.dx * areaW;
-    final y = country.mapPos.dy * areaH;
-    final fillColor = switch (status) {
-      CountryStatus.conquered => ApexColors.skyBlue,
-      CountryStatus.current => ApexColors.gold,
-      CountryStatus.locked => const Color(0xFFB5C0CD),
-    };
-
-    return Positioned(
-      left: (x - 54).clamp(12, math.max(12, areaW - 116)),
-      top: (y - 44).clamp(72, math.max(72, areaH - 110)),
-      child: GestureDetector(
-        onTap: () {
-          if (status == CountryStatus.locked) {
-            final prev = findContinent(country.continentId).countries[math.max(0, country.stageIndex - 1)];
-            _showLockedHint('Win ${prev.name} first to unlock ${country.name}!');
-            return;
-          }
-          HapticFeedback.selectionClick();
-          setState(() => _selectedCountryId = country.id);
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (status == CountryStatus.current)
-              Container(
-                margin: const EdgeInsets.only(bottom: 2),
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: ApexColors.gold,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: ApexColors.navy, width: 2),
-                ),
-                child: ClipOval(
-                  child: CustomPaint(painter: _PinSpritePainter(p.skinId, p.color)),
-                ),
-              ),
-            Container(
-              width: 84,
-              height: 58,
-              decoration: BoxDecoration(
-                color: isSelected ? ApexColors.cream : Colors.white.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: isSelected ? ApexColors.goldDeep : ApexColors.navy,
-                  width: isSelected ? 3.2 : 2.2,
-                ),
-                boxShadow: const [BoxShadow(color: Color(0x331F2436), offset: Offset(0, 3.5), blurRadius: 0)],
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  CustomPaint(
-                    size: const Size(66, 46),
-                    painter: _MiniCountryPainter(country.id, fillColor),
-                  ),
-                  if (status == CountryStatus.locked)
-                    const Icon(Icons.lock_rounded, color: ApexColors.navy, size: 22),
-                  if (status == CountryStatus.conquered)
-                    Positioned(
-                      right: 4,
-                      top: 3,
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: ApexColors.mint,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: ApexColors.navy, width: 1.5),
-                        ),
-                        child: const Icon(Icons.check_rounded, size: 12, color: ApexColors.navy),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 3),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: status == CountryStatus.current ? ApexColors.gold : ApexColors.cream,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: ApexColors.navy, width: 1.6),
-              ),
-              child: Text(
-                '${country.stageIndex + 1}. ${country.name}',
-                style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: ApexColors.navy),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
-class _CountryStageCard extends StatelessWidget {
-  final ContinentDef continent;
-  final CountryStageDef country;
-  final CountryStatus status;
-  final VoidCallback onPlay;
+class _ContinentChip extends StatelessWidget {
+  final ContinentRecord cont;
+  final double pct;
+  final int conquered;
+  final bool unlocked;
+  final bool active;
+  final VoidCallback onTap;
 
-  const _CountryStageCard({
-    required this.continent,
-    required this.country,
-    required this.status,
-    required this.onPlay,
+  const _ContinentChip({
+    required this.cont,
+    required this.pct,
+    required this.conquered,
+    required this.unlocked,
+    required this.active,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isFinal = country.isCapital;
-    final fillColor = status == CountryStatus.conquered ? ApexColors.skyBlue : ApexColors.neutralGrass;
-
-    return Container(
-      width: 316,
-      padding: const EdgeInsets.all(16),
-      decoration: apexCardDecoration(color: ApexColors.cream, radius: 26),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: isFinal ? ApexColors.coral : ApexColors.skyBlue,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              '${continent.name}  •  STAGE ${country.stageIndex + 1} / ${continent.countries.length}',
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.4),
-            ),
+    final thresh = cont.unlockThresholdPct.round();
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: unlocked
+              ? (active ? ApexColors.goldLight : ApexColors.cream)
+              : const Color(0xFFD8DFE6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: active ? ApexColors.goldDeep : ApexColors.navy,
+            width: active ? 2.4 : 1.8,
           ),
-          const SizedBox(height: 6),
-          Text(
-            country.name,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ApexColors.navy),
-          ),
-          const SizedBox(height: 8),
-          // Actual playable country map silhouette preview
-          Container(
-            height: 92,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: ApexColors.oceanTop.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: ApexColors.navy, width: 2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!unlocked) const Icon(Icons.lock_rounded, size: 11, color: ApexColors.navySoft),
+                if (!unlocked) const SizedBox(width: 3),
+                Text(
+                  '${cont.name}  $conquered/${cont.countryCount}',
+                  style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                ),
+              ],
             ),
-            child: Center(
-              child: CustomPaint(
-                size: const Size(140, 82),
-                painter: _MiniCountryPainter(country.id, fillColor),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: ApexColors.ivory,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: ApexColors.navy, width: 1.6),
-            ),
-            child: Text(
-              'Defeat all ${country.rivalCount} rivals or cover 75% of ${country.name}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ApexColors.navy),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              _rewardChip(Icons.monetization_on_rounded, ApexColors.goldDeep, '+${country.rewardCoins}'),
-              const SizedBox(width: 8),
-              _rewardChip(Icons.star_rounded, ApexColors.gold, '+${country.rewardXp} XP'),
-              const SizedBox(width: 8),
-              _rewardChip(Icons.bolt_rounded, ApexColors.coral, country.difficultyLabel),
-            ],
-          ),
-          if (isFinal) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Continent Bonus: +${continent.bonusCoins} Coins & ${continent.rewardLabel}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: ApexColors.skyBlueDeep),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 64,
+                  height: 6,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Container(
+                      color: ApexColors.navySoft,
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: (pct / 100.0).clamp(0.0, 1.0),
+                        child: Container(color: pct >= thresh ? ApexColors.mint : ApexColors.skyBlue),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '${pct.toStringAsFixed(0)}% / $thresh%',
+                  style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: ApexColors.navySoft),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: JuiceButton(
-              height: 50,
-              radius: 16,
-              color: status == CountryStatus.conquered ? ApexColors.skyBlue : ApexColors.mint,
-              shadowColor: status == CountryStatus.conquered ? ApexColors.skyBlueDeep : ApexColors.mintDeep,
-              onTap: onPlay,
-              child: Text(
-                status == CountryStatus.conquered ? 'REPLAY MAP' : 'CONQUER',
-                style: const TextStyle(fontSize: 17, letterSpacing: 0.8),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
-
-  Widget _rewardChip(IconData icon, Color color, String label) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-      decoration: BoxDecoration(
-        color: ApexColors.ivory,
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: ApexColors.navy, width: 1.6),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 15, color: color),
-          const SizedBox(width: 3),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
-class _WorldContinentsPainter extends CustomPainter {
-  final PlayerProfile profile;
-  _WorldContinentsPainter({required this.profile});
+class _CountryDetailCard extends StatelessWidget {
+  final WorldDatabase db;
+  final ConquestManager cm;
+  final CountryRecord country;
+  final VoidCallback onClose;
+  final ValueChanged<CountryRecord> onSelectNeighbor;
+  final VoidCallback onEnterCountry;
+
+  const _CountryDetailCard({
+    required this.db,
+    required this.cm,
+    required this.country,
+    required this.onClose,
+    required this.onSelectNeighbor,
+    required this.onEnterCountry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cont = db.continentById(country.continentId);
+    final unlocked = cm.isCountryUnlocked(country.id);
+    final pct = cm.countryPermanentPct(country.id);
+    final won = cm.conqueredCountries.contains(country.id);
+    final mask = cm.getOrCreateMask(country.id);
+    final neighbors = country.neighbors
+        .map((id) => db.countryById(id))
+        .whereType<CountryRecord>()
+        .toList();
+
+    return Container(
+      width: 300,
+      padding: const EdgeInsets.all(14),
+      decoration: apexCardDecoration(color: ApexColors.cream, radius: 22),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(country.flagEmoji, style: const TextStyle(fontSize: 22)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        country.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                      ),
+                      Text(
+                        '${cont?.name ?? ''} • ${country.difficultyLabel} (${country.botCount} bots)',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ApexColors.navySoft),
+                      ),
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: onClose,
+                  child: const Icon(Icons.close_rounded, color: ApexColors.navy, size: 22),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Exact normalized local country silhouette + persistent ownership overlay!
+            Container(
+              height: 86,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: ApexColors.oceanTop.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: ApexColors.navy, width: 1.8),
+              ),
+              child: CustomPaint(
+                painter: _CountrySilhouettePreviewPainter(
+                  db: db,
+                  countryId: country.id,
+                  mask: mask,
+                  won: won,
+                  unlocked: unlocked,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Permanent ownership progress bar
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                height: 14,
+                decoration: BoxDecoration(
+                  color: ApexColors.creamDeep,
+                  border: Border.all(color: ApexColors.navy, width: 1.8),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: (pct / 100.0).clamp(0.0, 1.0),
+                  child: Container(color: won ? ApexColors.mint : ApexColors.skyBlue),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              won
+                  ? '100% CONQUERED • Replay for repeat-capture coins'
+                  : '${pct.toStringAsFixed(1)}% owned • ${(100 - pct).clamp(0, 100).toStringAsFixed(1)}% remaining',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
+            ),
+            if (neighbors.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('NEIGHBORS', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: ApexColors.muted)),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: neighbors.take(5).map((n) {
+                  return GestureDetector(
+                    onTap: () => onSelectNeighbor(n),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: cm.conqueredCountries.contains(n.id) ? const Color(0xFFDFF0FF) : ApexColors.ivory,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: ApexColors.navy, width: 1.4),
+                      ),
+                      child: Text(
+                        '${n.flagEmoji} ${n.name}',
+                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: ApexColors.navy),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+            const SizedBox(height: 10),
+            if (!unlocked)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE7E8EC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: ApexColors.navy, width: 1.6),
+                ),
+                child: Text(
+                  'Locked: Reach 75% in the previous continent to unlock ${cont?.name ?? ''}.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ApexColors.navySoft),
+                ),
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: JuiceButton(
+                  height: 44,
+                  radius: 14,
+                  color: won ? ApexColors.skyBlue : ApexColors.mint,
+                  shadowColor: won ? ApexColors.skyBlueDeep : ApexColors.mintDeep,
+                  onTap: onEnterCountry,
+                  child: Text(
+                    won ? 'REPLAY COUNTRY' : (pct > 0 ? 'CONTINUE COUNTRY' : 'ENTER COUNTRY'),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CountrySilhouettePreviewPainter extends CustomPainter {
+  final WorldDatabase db;
+  final String countryId;
+  final CountryOwnershipMask mask;
+  final bool won;
+  final bool unlocked;
+
+  _CountrySilhouettePreviewPainter({
+    required this.db,
+    required this.countryId,
+    required this.mask,
+    required this.won,
+    required this.unlocked,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = db.buildLocalArenaPath(countryId, size);
+    canvas.save();
+    canvas.translate(0, 3);
+    canvas.drawPath(path, Paint()..color = ApexColors.navy.withValues(alpha: 0.25));
+    canvas.restore();
+
+    final baseFill = won
+        ? ApexColors.skyBlue
+        : (unlocked ? ApexColors.neutralGrass : const Color(0xFFB7C3B6));
+    canvas.drawPath(path, Paint()..color = baseFill);
+
+    // Draw ACTUAL captured bitset cells clipped to the country silhouette!
+    if (!won && mask.ownedCount > 0) {
+      canvas.save();
+      canvas.clipPath(path);
+      final cw = size.width / CountryOwnershipMask.maskW;
+      final ch = size.height / CountryOwnershipMask.maskH;
+      final p = Paint()..color = ApexColors.skyBlue;
+      for (var y = 0; y < CountryOwnershipMask.maskH; y++) {
+        for (var x = 0; x < CountryOwnershipMask.maskW; x++) {
+          if (mask.getBit(x, y)) {
+            canvas.drawRect(Rect.fromLTWH(x * cw, y * ch, cw + 0.6, ch + 0.6), p);
+          }
+        }
+      }
+      canvas.restore();
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()..style = PaintingStyle.stroke..strokeWidth = 2.0..color = ApexColors.navy,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CountrySilhouettePreviewPainter old) =>
+      old.countryId != countryId || old.won != won || old.mask.ownedCount != mask.ownedCount;
+}
+
+class _GlobalWorldMapPainter extends CustomPainter {
+  final WorldDatabase db;
+  final ConquestManager conquest;
+  final String? selectedCountryId;
+  final double zoom;
+
+  _GlobalWorldMapPainter({
+    required this.db,
+    required this.conquest,
+    this.selectedCountryId,
+    required this.zoom,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -611,178 +839,66 @@ class _WorldContinentsPainter extends CustomPainter {
     ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, Paint()..shader = sea);
 
-    // Subtle wave arcs
-    final wave = Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = Colors.white.withValues(alpha: 0.18);
-    for (var i = 0; i < 16; i++) {
-      final wx = ((i * 173) % math.max(1, size.width.toInt() - 40)) + 20.0;
-      final wy = ((i * 97) % math.max(1, size.height.toInt() - 40)) + 20.0;
-      canvas.drawArc(Rect.fromCenter(center: Offset(wx, wy), width: 32, height: 10), 0, math.pi, false, wave);
-    }
+    // Antarctica (separate 7th non-conquest polar continent)
+    final antPath = db.buildAntarcticaPath(size);
+    canvas.drawPath(antPath, Paint()..color = const Color(0xFFEAF3F8));
+    canvas.drawPath(
+      antPath,
+      Paint()..style = PaintingStyle.stroke..strokeWidth = (1.2 / zoom).clamp(0.4, 1.5)..color = const Color(0xFF9EB5C4),
+    );
 
-    // Sea-lane connections
-    final lane = Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = Colors.white.withValues(alpha: 0.35);
-    for (final (a, b) in kWorldRoads) {
-      canvas.drawLine(Offset(a.dx * size.width, a.dy * size.height), Offset(b.dx * size.width, b.dy * size.height), lane);
-    }
+    final borderW = (1.2 / math.sqrt(zoom)).clamp(0.35, 1.3);
+    final unlockedConts = conquest.unlockedContinents;
 
-    for (final c in kContinents) {
-      final cont = findContinent(c.continentId);
-      final status = profile.getContinentStatus(cont);
-      final path = c.buildSmoothPath(size);
+    for (final c in db.countries) {
+      final path = db.buildWorldPath(c.id, size);
+      final unlocked = unlockedConts.contains(c.continentId);
+      final won = conquest.conqueredCountries.contains(c.id);
+      final pct = conquest.countryPermanentPct(c.id);
+      final selected = c.id == selectedCountryId;
 
-      // Coastal glow
-      canvas.drawPath(
-        path,
-        Paint()..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round..strokeWidth = 18..color = ApexColors.coastalFoam.withValues(alpha: 0.5),
-      );
-      // Drop cliff
-      canvas.save();
-      canvas.translate(0, 6);
-      canvas.drawPath(path, Paint()..color = const Color(0xFF7B8575));
-      canvas.restore();
-
-      final fillColor = switch (status) {
-        ContinentStatus.conquered => ApexColors.skyBlue.withValues(alpha: 0.92),
-        ContinentStatus.active => ApexColors.neutralGrass,
-        ContinentStatus.available => ApexColors.neutralGrassLight,
-        ContinentStatus.locked => const Color(0xFFB4BFA8),
-      };
+      final fillColor = won
+          ? ApexColors.skyBlue
+          : (!unlocked
+              ? const Color(0xFFB5C1B4)
+              : (selected ? ApexColors.goldLight : ApexColors.neutralGrass));
       canvas.drawPath(path, Paint()..color = fillColor);
 
-      final borderColor = switch (status) {
-        ContinentStatus.conquered => ApexColors.skyBlueDeep,
-        ContinentStatus.active => ApexColors.gold,
-        ContinentStatus.available => ApexColors.gold,
-        ContinentStatus.locked => ApexColors.navy.withValues(alpha: 0.45),
-      };
+      // Actual persistent captured portion inside partially conquered countries!
+      if (!won && pct > 0.05) {
+        final b = path.getBounds();
+        if (!b.isEmpty) {
+          final mask = conquest.getOrCreateMask(c.id);
+          canvas.save();
+          canvas.clipPath(path);
+          final cw = b.width / CountryOwnershipMask.maskW;
+          final ch = b.height / CountryOwnershipMask.maskH;
+          final paint = Paint()..color = ApexColors.skyBlue;
+          for (var y = 0; y < CountryOwnershipMask.maskH; y += 2) {
+            for (var x = 0; x < CountryOwnershipMask.maskW; x += 2) {
+              if (mask.getBit(x, y) || mask.getBit(x + 1, y) || mask.getBit(x, y + 1)) {
+                canvas.drawRect(Rect.fromLTWH(b.left + x * cw, b.top + y * ch, cw * 2 + 0.5, ch * 2 + 0.5), paint);
+              }
+            }
+          }
+          canvas.restore();
+        }
+      }
+
       canvas.drawPath(
         path,
-        Paint()..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round..strokeWidth = status == ContinentStatus.locked ? 2.5 : 4.2..color = borderColor,
-      );
-
-      for (final tp in c.trees) {
-        final p = Offset(tp.dx * size.width, tp.dy * size.height);
-        canvas.drawCircle(p, 5.5, Paint()..color = const Color(0xFF428447).withValues(alpha: status == ContinentStatus.locked ? 0.5 : 0.9));
-      }
-      for (final mp in c.mountains) {
-        final p = Offset(mp.dx * size.width, mp.dy * size.height);
-        final m = Path()..moveTo(p.dx - 10, p.dy + 7)..lineTo(p.dx, p.dy - 9)..lineTo(p.dx + 10, p.dy + 7)..close();
-        canvas.drawPath(m, Paint()..color = const Color(0xFF8B99A5).withValues(alpha: status == ContinentStatus.locked ? 0.5 : 0.9));
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _WorldContinentsPainter old) => true;
-}
-
-class _ContinentStageMapPainter extends CustomPainter {
-  final ContinentDef continent;
-  final PlayerProfile profile;
-  final String? selectedCountryId;
-
-  _ContinentStageMapPainter({
-    required this.continent,
-    required this.profile,
-    this.selectedCountryId,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final areaW = selectedCountryId != null ? size.width * 0.62 : size.width;
-    final bg = const RadialGradient(
-      center: Alignment(-0.2, 0.0),
-      radius: 1.0,
-      colors: [ApexColors.oceanTop, ApexColors.oceanBottom],
-    ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, Paint()..shader = bg);
-
-    // Draw sequential dashed stage path connecting Country 1 -> 2 -> 3 -> ...
-    final pathPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round
-      ..color = ApexColors.cream.withValues(alpha: 0.92);
-    final outlinePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 10
-      ..strokeCap = StrokeCap.round
-      ..color = ApexColors.navy;
-
-    for (var i = 0; i < continent.countries.length - 1; i++) {
-      final a = continent.countries[i];
-      final b = continent.countries[i + 1];
-      final pa = Offset(a.mapPos.dx * areaW, a.mapPos.dy * size.height);
-      final pb = Offset(b.mapPos.dx * areaW, b.mapPos.dy * size.height);
-      canvas.drawLine(pa, pb, outlinePaint);
-      canvas.drawLine(
-        pa,
-        pb,
-        pathPaint..color = profile.conqueredCountries.contains(a.id) ? ApexColors.mint : ApexColors.cream,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = selected ? (2.8 / math.sqrt(zoom)).clamp(0.8, 3.0) : borderW
+          ..color = selected ? ApexColors.goldDeep : ApexColors.navy.withValues(alpha: unlocked ? 0.65 : 0.35),
       );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ContinentStageMapPainter old) => true;
-}
-
-class _MiniCountryPainter extends CustomPainter {
-  final String countryId;
-  final Color fill;
-  _MiniCountryPainter(this.countryId, this.fill);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = buildCountryPath(countryId, size);
-    canvas.save();
-    canvas.translate(0, 3);
-    canvas.drawPath(path, Paint()..color = ApexColors.navy.withValues(alpha: 0.25));
-    canvas.restore();
-    canvas.drawPath(path, Paint()..color = fill);
-    canvas.drawPath(
-      path,
-      Paint()..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round..strokeWidth = 2.0..color = ApexColors.navy,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _MiniCountryPainter old) => old.countryId != countryId || old.fill != fill;
-}
-
-class _LegendDot extends StatelessWidget {
-  final Color color;
-  final String label;
-  const _LegendDot({required this.color, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: ApexColors.navy, width: 1.6)),
-        ),
-        const SizedBox(width: 5),
-        Text(label, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: ApexColors.navy)),
-      ],
-    );
-  }
-}
-
-class _PinSpritePainter extends CustomPainter {
-  final String skinId;
-  final EmpireColor color;
-  _PinSpritePainter(this.skinId, this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.translate(size.width / 2, size.height * 0.58);
-    drawSkinPuck(canvas, skinId, color, radius: size.shortestSide * 0.34);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PinSpritePainter old) => old.skinId != skinId || old.color.id != color.id;
+  bool shouldRepaint(covariant _GlobalWorldMapPainter old) =>
+      old.selectedCountryId != selectedCountryId ||
+      old.conquest.conqueredCountries.length != conquest.conqueredCountries.length ||
+      (old.zoom - zoom).abs() > 0.2;
 }

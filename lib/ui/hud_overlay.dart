@@ -175,9 +175,9 @@ class HudOverlay extends StatelessWidget {
                                 boxShadow: const [BoxShadow(color: ApexColors.navy, offset: Offset(0, 3.5), blurRadius: 0)],
                               ),
                               child: Text(
-                                '${engine.activeCountry.name}  •  ${pct.toStringAsFixed(1)}%',
+                                '${engine.activeCountryName.toUpperCase()}  •  ${pct.toStringAsFixed(1)}%',
                                 style: const TextStyle(
-                                  fontSize: 17,
+                                  fontSize: 16.5,
                                   fontWeight: FontWeight.w900,
                                   color: Colors.white,
                                   height: 1.05,
@@ -188,6 +188,21 @@ class HudOverlay extends StatelessWidget {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (p != null && p.onBoundaryGlide) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: ApexColors.mint,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: ApexColors.navy, width: 1.6),
+                                    ),
+                                    child: const Text(
+                                      'GLIDE +',
+                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                ],
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
                                   decoration: BoxDecoration(

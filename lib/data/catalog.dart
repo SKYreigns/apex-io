@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'conquest_manager.dart';
+import 'world_database.dart';
 
 class EmpireColor {
   final int id;
@@ -575,7 +577,7 @@ const List<QuestDef> kQuests = [
 ];
 
 class PlayerProfile extends ChangeNotifier {
-  static const _storageKey = 'apex_io_world_conquest_v3';
+  static const _storageKey = 'apex_io_global_v4';
   static const int objectiveChestReward = 350;
 
   String name = 'KAI';
@@ -584,10 +586,14 @@ class PlayerProfile extends ChangeNotifier {
   String patternId = 'gloss';
   String trailId = 'ribbon';
 
-  /// Active continent player selected to conquer.
-  /// `null` means the player still needs to choose their starting (or next!) continent.
-  String? activeContinentId;
-  String? activeCountryId;
+  /// Global real-world database & persistent ownership manager (attached on boot).
+  WorldDatabase? worldDb;
+  ConquestManager? conquest;
+  Map<String, dynamic>? _pendingConquestJson;
+
+  /// Legacy stage fallback pointers (kept synchronized when worldDb isn't attached).
+  String? activeContinentId = 'north_america';
+  String? activeCountryId = 'usa';
 
   int coins = 600;
   int xp = 0;
@@ -606,7 +612,6 @@ class PlayerProfile extends ChangeNotifier {
   Set<String> ownedPatterns = {'gloss', 'stripes'};
   Set<String> ownedTrails = {'ribbon'};
 
-  /// Permanently conquered countries & continents.
   Set<String> conqueredCountries = {};
   Set<String> conqueredContinents = {};
 
@@ -619,86 +624,56 @@ class PlayerProfile extends ChangeNotifier {
     'm_continent': 0,
   };
 
+  void attachWorldDatabase(WorldDatabase db, {double unlockThresholdPct = 75.0}) {
+    worldDb = db;
+    conquest = ConquestManager(db, unlockThresholdPct: unlockThresholdPct);
+    if (_pendingConquestJson != null) {
+      conquest!.loadJson(_pendingConquestJson);
+      _pendingConquestJson = null;
+    }
+    conqueredCountries = conquest!.conqueredCountries;
+    activeContinentId = conquest!.selectedContinentId;
+    activeCountryId = conquest!.selectedCountryId;
+    syncMissionSnapshots();
+  }
+
   int get level => (xp ~/ 100) + 1;
   double get levelProgress => (xp % 100) / 100.0;
 
-  bool get needsContinentPick =>
-      activeContinentId == null && conqueredContinents.length < kContinentsDef.length;
-
-  ContinentDef? get activeContinent =>
-      activeContinentId != null ? findContinent(activeContinentId!) : null;
-
-  CountryStageDef? get activeCountry {
-    final cont = activeContinent;
-    if (cont == null) return null;
-    if (activeCountryId != null) {
-      final hit = cont.countries.where((c) => c.id == activeCountryId);
-      if (hit.isNotEmpty) return hit.first;
-    }
-    return nextCountryInContinent(cont.id) ?? cont.countries.last;
+  CountryRecord? get currentCountryRecord {
+    final cm = conquest;
+    final db = worldDb;
+    if (cm == null || db == null) return null;
+    return db.countryById(cm.selectedCountryId) ?? db.countriesInContinent('north_america').first;
   }
 
-  /// Effective country used as fallback for rendering when on Home before picking.
-  CountryStageDef get displayCountry => activeCountry ?? kContinentsDef.first.countries.first;
+  ContinentRecord? get currentContinentRecord {
+    final c = currentCountryRecord;
+    final db = worldDb;
+    if (c == null || db == null) return null;
+    return db.continentById(c.continentId);
+  }
 
-  WorldBiome get biome => kBiomes.firstWhere(
-    (b) => b.id == displayCountry.biomeId,
+  bool get needsContinentPick => false;
+
+  WorldBiome biomeForId(String id) => kBiomes.firstWhere(
+    (b) => b.id == id,
     orElse: () => kBiomes.first,
   );
+
+  WorldBiome get biome {
+    final cr = currentCountryRecord;
+    if (cr != null) return biomeForId(cr.biomeId);
+    return kBiomes.first;
+  }
+
   EmpireColor get color => kEmpireColors[colorIdx.clamp(0, kEmpireColors.length - 1)];
   SkinDef get skin => kSkins.firstWhere((s) => s.id == skinId, orElse: () => kSkins.first);
   PatternDef get pattern => kPatterns.firstWhere((p) => p.id == patternId, orElse: () => kPatterns.first);
   TrailDef get trail => kTrails.firstWhere((t) => t.id == trailId, orElse: () => kTrails.first);
 
-  int conqueredInContinent(String continentId) {
-    final cont = findContinent(continentId);
-    return cont.countries.where((c) => conqueredCountries.contains(c.id)).length;
-  }
-
-  CountryStageDef? nextCountryInContinent(String continentId) {
-    final cont = findContinent(continentId);
-    for (final country in cont.countries) {
-      if (!conqueredCountries.contains(country.id)) return country;
-    }
-    return null;
-  }
-
-  ContinentStatus getContinentStatus(ContinentDef c) {
-    if (conqueredContinents.contains(c.id)) return ContinentStatus.conquered;
-    if (activeContinentId == c.id) return ContinentStatus.active;
-    // When picking starting continent or next continent after completing one:
-    if (activeContinentId == null) return ContinentStatus.available;
-    return ContinentStatus.locked;
-  }
-
-  CountryStatus getCountryStatus(CountryStageDef country) {
-    if (conqueredCountries.contains(country.id)) return CountryStatus.conquered;
-    final contStatus = getContinentStatus(findContinent(country.continentId));
-    if (contStatus != ContinentStatus.active) return CountryStatus.locked;
-    final next = nextCountryInContinent(country.continentId);
-    if (next != null && next.id == country.id) return CountryStatus.current;
-    return CountryStatus.locked;
-  }
-
-  /// Selects a continent to invade (allowed when picking starting/next continent,
-  /// or when inspecting already-conquered/active continent).
-  bool selectContinent(String continentId) {
-    final cont = findContinent(continentId);
-    final status = getContinentStatus(cont);
-    if (status == ContinentStatus.locked) return false;
-    if (status == ContinentStatus.available) {
-      activeContinentId = continentId;
-      activeCountryId = nextCountryInContinent(continentId)?.id ?? cont.countries.first.id;
-      notifyAndSave();
-      return true;
-    }
-    if (status == ContinentStatus.active) {
-      activeCountryId = nextCountryInContinent(continentId)?.id ?? cont.countries.last.id;
-      notifyAndSave();
-      return true;
-    }
-    return true; // Conquered continent can still be browsed/replayed
-  }
+  int get totalCountriesConquered => conquest?.conqueredCountries.length ?? conqueredCountries.length;
+  int get totalContinentsUnlocked => conquest?.unlockedContinents.length ?? 1;
 
   int get completedObjectivesCount => kQuests
       .where((q) => (questProgress[q.id] ?? 0) >= q.goal)
@@ -709,59 +684,23 @@ class PlayerProfile extends ChangeNotifier {
       (completedObjectivesCount >= kQuests.length && !chestClaimed);
 
   void syncMissionSnapshots() {
-    questProgress['m_country1'] = math.max(questProgress['m_country1'] ?? 0, conqueredCountries.length);
-    questProgress['m_country3'] = math.max(questProgress['m_country3'] ?? 0, conqueredCountries.length);
-    questProgress['m_continent'] = math.max(questProgress['m_continent'] ?? 0, conqueredContinents.length);
+    final cCount = totalCountriesConquered;
+    questProgress['m_country1'] = math.max(questProgress['m_country1'] ?? 0, cCount);
+    questProgress['m_country3'] = math.max(questProgress['m_country3'] ?? 0, cCount);
+    final unlockedOther = totalContinentsUnlocked >= 2 ? 1 : 0;
+    questProgress['m_continent'] = math.max(questProgress['m_continent'] ?? 0, unlockedOther);
     questProgress['m_kills'] = math.max(questProgress['m_kills'] ?? 0, totalElims);
   }
 
-  /// Marks `country` as conquered, advances stage pointer sequentially,
-  /// and unlocks continent completion rewards when the last country falls.
-  ({
-    bool countryNewlyConquered,
-    bool continentJustConquered,
-    bool worldConquered,
-    CountryStageDef? nextCountry,
-    List<String> unlocked,
-  }) recordCountryVictory(CountryStageDef country) {
-    final unlocked = <String>[];
-    final newly = conqueredCountries.add(country.id);
-    final cont = findContinent(country.continentId);
-    final remaining = nextCountryInContinent(cont.id);
-
-    bool contJustConquered = false;
-    if (remaining == null && conqueredContinents.add(cont.id)) {
-      contJustConquered = true;
-      coins += cont.bonusCoins;
-      xp += cont.bonusXp;
-      unlocked.add('+${cont.bonusCoins} Coins');
-      if (cont.unlockTrailId != null && ownedTrails.add(cont.unlockTrailId!)) {
-        unlocked.add(cont.rewardLabel);
-      } else if (cont.unlockSkinId != null && ownedSkins.add(cont.unlockSkinId!)) {
-        unlocked.add(cont.rewardLabel);
-      }
-      // Clear activeContinentId so player picks their next continent on World Map!
-      activeContinentId = null;
-      activeCountryId = null;
-    } else if (remaining != null) {
-      activeContinentId = cont.id;
-      activeCountryId = remaining.id;
-      if (newly) unlocked.add('Unlocked: ${remaining.name}');
-    }
-
-    syncMissionSnapshots();
-    return (
-      countryNewlyConquered: newly,
-      continentJustConquered: contJustConquered,
-      worldConquered: conqueredContinents.length >= kContinentsDef.length,
-      nextCountry: remaining,
-      unlocked: unlocked,
-    );
+  void grantContinentCosmetic(ContinentRecord cont) {
+    if (cont.rewardId == null) return;
+    if (cont.rewardType == 'skin') ownedSkins.add(cont.rewardId!);
+    if (cont.rewardType == 'trail') ownedTrails.add(cont.rewardId!);
   }
 
-  Future<void> load() async {
+  Future<void> load({SharedPreferences? prefsOverride}) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
       final raw = prefs.getString(_storageKey);
       if (raw == null) return;
       final map = jsonDecode(raw) as Map<String, dynamic>;
@@ -770,8 +709,8 @@ class PlayerProfile extends ChangeNotifier {
       skinId = (map['skinId'] as String?) ?? skinId;
       patternId = (map['patternId'] as String?) ?? patternId;
       trailId = (map['trailId'] as String?) ?? trailId;
-      activeContinentId = map['activeContinentId'] as String?;
-      activeCountryId = map['activeCountryId'] as String?;
+      activeContinentId = (map['activeContinentId'] as String?) ?? activeContinentId;
+      activeCountryId = (map['activeCountryId'] as String?) ?? activeCountryId;
       coins = (map['coins'] as int?) ?? coins;
       xp = (map['xp'] as int?) ?? xp;
       bestPct = ((map['bestPct'] as num?) ?? bestPct).toDouble();
@@ -782,34 +721,42 @@ class PlayerProfile extends ChangeNotifier {
       if (map['ownedSkins'] is List) ownedSkins = Set<String>.from(map['ownedSkins'] as List);
       if (map['ownedPatterns'] is List) ownedPatterns = Set<String>.from(map['ownedPatterns'] as List);
       if (map['ownedTrails'] is List) ownedTrails = Set<String>.from(map['ownedTrails'] as List);
-      if (map['conqueredCountries'] is List) {
-        conqueredCountries = Set<String>.from(map['conqueredCountries'] as List);
-      }
-      if (map['conqueredContinents'] is List) {
-        conqueredContinents = Set<String>.from(map['conqueredContinents'] as List);
-      }
       if (map['claimedQuests'] is List) claimedQuests = Set<String>.from(map['claimedQuests'] as List);
       if (map['questProgress'] is Map) {
         (map['questProgress'] as Map).forEach((k, v) {
           questProgress[k.toString()] = (v as num).toInt();
         });
       }
+      if (map['conquest'] is Map<String, dynamic>) {
+        final cj = map['conquest'] as Map<String, dynamic>;
+        if (conquest != null) {
+          conquest!.loadJson(cj);
+          conqueredCountries = conquest!.conqueredCountries;
+          activeContinentId = conquest!.selectedContinentId;
+          activeCountryId = conquest!.selectedCountryId;
+        } else {
+          _pendingConquestJson = cj;
+        }
+      }
       syncMissionSnapshots();
       notifyListeners();
     } catch (_) {}
   }
 
-  Future<void> save() async {
+  /// Atomic snapshot persistence (writes single coherent JSON payload per save).
+  Future<void> save({SharedPreferences? prefsOverride}) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
+      final conquestJson = conquest?.toJson() ?? _pendingConquestJson;
       final raw = jsonEncode({
+        'schemaVersion': 4,
         'name': name,
         'colorIdx': colorIdx,
         'skinId': skinId,
         'patternId': patternId,
         'trailId': trailId,
-        'activeContinentId': activeContinentId,
-        'activeCountryId': activeCountryId,
+        'activeContinentId': conquest?.selectedContinentId ?? activeContinentId,
+        'activeCountryId': conquest?.selectedCountryId ?? activeCountryId,
         'coins': coins,
         'xp': xp,
         'bestPct': bestPct,
@@ -820,10 +767,9 @@ class PlayerProfile extends ChangeNotifier {
         'ownedSkins': ownedSkins.toList(),
         'ownedPatterns': ownedPatterns.toList(),
         'ownedTrails': ownedTrails.toList(),
-        'conqueredCountries': conqueredCountries.toList(),
-        'conqueredContinents': conqueredContinents.toList(),
         'claimedQuests': claimedQuests.toList(),
         'questProgress': questProgress,
+        'conquest': ?conquestJson,
       });
       await prefs.setString(_storageKey, raw);
     } catch (_) {}

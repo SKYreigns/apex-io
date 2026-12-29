@@ -15,10 +15,13 @@ class GamePainter extends CustomPainter {
   GamePainter(this.engine) : super(repaint: null);
 
   Path _getCountryPath() {
-    final id = engine.activeCountry.id;
+    final id = engine.activeCountryId;
     if (_cachedCountryId != id || _cachedCountryPath == null) {
       _cachedCountryId = id;
-      _cachedCountryPath = buildCountryPath(id, GameEngine.worldSize);
+      final db = engine.profile.worldDb;
+      _cachedCountryPath = db != null
+          ? db.buildLocalArenaPath(id, GameEngine.worldSize)
+          : buildCountryPath(id, GameEngine.worldSize);
     }
     return _cachedCountryPath!;
   }
@@ -93,7 +96,7 @@ class GamePainter extends CustomPainter {
 
     _drawCompassRose(canvas, Offset(world.width * 0.12, world.height * 0.80), 48, t);
 
-    // 3. The Active Country Landmass (ACTUAL playable arena shape!)
+    // 3. The Active Country Landmass (Natural Earth 50m authoritative geometry!)
     final countryPath = _getCountryPath();
 
     // Shallow turquoise coastal halo
@@ -129,6 +132,24 @@ class GamePainter extends CustomPainter {
     ).createShader(bounds);
     canvas.drawPath(countryPath, Paint()..shader = landGrad);
 
+    // Persistent previously-conquered territory overlay (clipped cleanly to country!)
+    if (!engine.permanentSmoothPath.getBounds().isEmpty) {
+      canvas.save();
+      canvas.clipPath(countryPath);
+      canvas.drawPath(
+        engine.permanentSmoothPath,
+        Paint()..color = const Color(0xFF2E9BFF).withValues(alpha: 0.24),
+      );
+      canvas.drawPath(
+        engine.permanentSmoothPath,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.2
+          ..color = const Color(0xFF1B6EC2).withValues(alpha: 0.55),
+      );
+      canvas.restore();
+    }
+
     // Subtle etched coastline ink border
     canvas.drawPath(
       countryPath,
@@ -142,12 +163,12 @@ class GamePainter extends CustomPainter {
     // Subtle country name watermark etched inside center of landmass
     final tp = TextPainter(
       text: TextSpan(
-        text: engine.activeCountry.name,
+        text: engine.activeCountryName.toUpperCase(),
         style: TextStyle(
-          fontSize: 44,
+          fontSize: 40,
           fontWeight: FontWeight.w900,
-          letterSpacing: 6.0,
-          color: const Color(0xFF1F2436).withValues(alpha: 0.10),
+          letterSpacing: 5.0,
+          color: const Color(0xFF1F2436).withValues(alpha: 0.11),
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -484,11 +505,18 @@ class MinimapPainter extends CustomPainter {
     final sy = size.height / GameEngine.worldH;
     canvas.scale(sx, sy);
 
-    // Exact active country silhouette
-    canvas.drawPath(
-      buildCountryPath(engine.activeCountry.id, GameEngine.worldSize),
-      Paint()..color = biome.landBase,
-    );
+    final db = engine.profile.worldDb;
+    // Exact active country silhouette (shared source with World Map!)
+    final mapPath = db != null
+        ? db.buildLocalArenaPath(engine.activeCountryId, GameEngine.worldSize)
+        : buildCountryPath(engine.activeCountryId, GameEngine.worldSize);
+    canvas.drawPath(mapPath, Paint()..color = biome.landBase);
+    if (!engine.permanentSmoothPath.getBounds().isEmpty) {
+      canvas.drawPath(
+        engine.permanentSmoothPath,
+        Paint()..color = const Color(0xFF2E9BFF).withValues(alpha: 0.45),
+      );
+    }
 
     // Smooth colored empire blobs
     for (final e in engine.entities) {

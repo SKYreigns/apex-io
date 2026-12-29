@@ -31,14 +31,16 @@ class LobbyOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = profile;
-    final cont = p.activeContinent;
-    final country = p.activeCountry;
-    final badgeTitle = (cont == null || country == null)
-        ? 'CHOOSE CONTINENT  •  ${p.conqueredContinents.length}/${kContinentsDef.length}'
-        : '${country.name}  •  STAGE ${country.stageIndex + 1}/${cont.countries.length}';
-    final badgeFrac = cont == null
-        ? (p.conqueredContinents.length / kContinentsDef.length)
-        : (p.conqueredInContinent(cont.id) / cont.countries.length);
+    final cm = p.conquest;
+    final country = p.currentCountryRecord;
+    final cont = p.currentContinentRecord;
+    final countryPct = (cm != null && country != null) ? cm.countryPermanentPct(country.id) : 0.0;
+    final badgeTitle = country != null
+        ? '${country.flagEmoji} ${country.name}  •  ${countryPct.toStringAsFixed(0)}%'
+        : 'WORLD CONQUEST  •  0%';
+    final badgeFrac = (cm != null && cont != null)
+        ? (countryPct >= 99.5 ? cm.continentCompletionPct(cont.id) / 100.0 : countryPct / 100.0)
+        : 0.0;
 
     return Stack(
       fit: StackFit.expand,
