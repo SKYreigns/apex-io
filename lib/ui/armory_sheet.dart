@@ -106,17 +106,35 @@ class _ArmorySheetState extends State<ArmorySheet> with SingleTickerProviderStat
                                 style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: ApexColors.navy, letterSpacing: 0.8),
                               ),
                               const SizedBox(height: 4),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: selectedSkin.category.chipColor,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: ApexColors.navy, width: 2),
-                                ),
-                                child: Text(
-                                  selectedSkin.category.singular,
-                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: ApexColors.navy),
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: selectedSkin.category.chipColor,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: ApexColors.navy, width: 2),
+                                    ),
+                                    child: Text(
+                                      selectedSkin.category.singular,
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: selectedSkin.rarity.color,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: ApexColors.navy, width: 2),
+                                    ),
+                                    child: Text(
+                                      selectedSkin.rarity.label,
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white),
+                                    ),
+                                  ),
+                                ],
                               ),
                               Expanded(
                                 child: AnimatedBuilder(

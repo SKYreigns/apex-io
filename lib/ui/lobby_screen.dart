@@ -12,6 +12,7 @@ class LobbyOverlay extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onOpenArmory;
   final VoidCallback onOpenAtlas;
+  final VoidCallback? onOpenModes;
   final VoidCallback onOpenMissions;
   final VoidCallback onOpenRanks;
   final VoidCallback onOpenSettings;
@@ -23,6 +24,7 @@ class LobbyOverlay extends StatelessWidget {
     required this.onPlay,
     required this.onOpenArmory,
     required this.onOpenAtlas,
+    this.onOpenModes,
     required this.onOpenMissions,
     required this.onOpenRanks,
     required this.onOpenSettings,
@@ -207,19 +209,48 @@ class LobbyOverlay extends StatelessWidget {
                       onTap: onOpenRanks,
                     ),
                     const Spacer(),
-                    SizedBox(
-                      width: 210,
-                      child: JuiceButton(
-                        height: 66,
-                        radius: 22,
-                        color: ApexColors.mint,
-                        shadowColor: ApexColors.mintDeep,
-                        onTap: onPlay,
-                        child: const Text(
-                          'PLAY',
-                          style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Colors.white),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (onOpenModes != null) ...[
+                          GestureDetector(
+                            onTap: onOpenModes,
+                            child: FrostedPill(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              radius: 14,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(engine.activeModeDef.icon, size: 14, color: engine.activeModeDef.accentDeep),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    engine.activeModeDef.title,
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(Icons.unfold_more_rounded, size: 14, color: ApexColors.muted),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                        SizedBox(
+                          width: 210,
+                          child: JuiceButton(
+                            height: 64,
+                            radius: 22,
+                            color: ApexColors.mint,
+                            shadowColor: ApexColors.mintDeep,
+                            onTap: onPlay,
+                            child: const Text(
+                              'PLAY',
+                              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Colors.white),
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),

@@ -93,48 +93,139 @@ extension CharacterCategoryMeta on CharacterCategory {
   };
 }
 
+enum SkinRarity { common, rare, epic, legendary }
+
+extension SkinRarityMeta on SkinRarity {
+  String get label => switch (this) {
+    SkinRarity.common => 'COMMON',
+    SkinRarity.rare => 'RARE',
+    SkinRarity.epic => 'EPIC',
+    SkinRarity.legendary => 'LEGENDARY',
+  };
+  Color get color => switch (this) {
+    SkinRarity.common => const Color(0xFF94A3B8),
+    SkinRarity.rare => const Color(0xFF2E9BFF),
+    SkinRarity.epic => const Color(0xFF8B6CE8),
+    SkinRarity.legendary => const Color(0xFFFFB703),
+  };
+  Color get tint => switch (this) {
+    SkinRarity.common => const Color(0xFFF1F5F9),
+    SkinRarity.rare => const Color(0xFFE0F2FE),
+    SkinRarity.epic => const Color(0xFFF3E8FF),
+    SkinRarity.legendary => const Color(0xFFFEF3C7),
+  };
+}
+
+enum GameModeId { conquest, blitz, survival }
+
+class GameModeDef {
+  final GameModeId id;
+  final String title;
+  final String subtitle;
+  final String description;
+  final String tag;
+  final Color accent;
+  final Color accentDeep;
+  final IconData icon;
+  final int timeLimitSeconds;
+  final double botSpeedBonus;
+
+  const GameModeDef({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.description,
+    required this.tag,
+    required this.accent,
+    required this.accentDeep,
+    required this.icon,
+    required this.timeLimitSeconds,
+    this.botSpeedBonus = 1.0,
+  });
+}
+
+const List<GameModeDef> kGameModes = [
+  GameModeDef(
+    id: GameModeId.conquest,
+    title: 'WORLD CONQUEST',
+    subtitle: '197 Real Countries',
+    description: 'Capture real countries permanently. Saved territory persists across matches and unlocks continents at 75%!',
+    tag: 'PRIMARY • PERSISTENT',
+    accent: Color(0xFF2E9BFF),
+    accentDeep: Color(0xFF1B6EC2),
+    icon: Icons.public_rounded,
+    timeLimitSeconds: 180,
+  ),
+  GameModeDef(
+    id: GameModeId.blitz,
+    title: 'QUICK BLITZ',
+    subtitle: '90-Second Sprint',
+    description: 'Fast-paced 90s territory sprint with rapid boosts and aggressive rivals. Still saves captured land!',
+    tag: 'FAST • 90s',
+    accent: Color(0xFFFF9F43),
+    accentDeep: Color(0xFFC96F1A),
+    icon: Icons.bolt_rounded,
+    timeLimitSeconds: 90,
+    botSpeedBonus: 1.08,
+  ),
+  GameModeDef(
+    id: GameModeId.survival,
+    title: 'APEX SURVIVAL',
+    subtitle: 'Eliminate All Rivals',
+    description: 'High-stakes arena domination. Cut rival trails, guard your own, and sweep the country crown.',
+    tag: 'COMPETITIVE',
+    accent: Color(0xFFFF5A5F),
+    accentDeep: Color(0xFFC9383D),
+    icon: Icons.local_fire_department_rounded,
+    timeLimitSeconds: 240,
+    botSpeedBonus: 1.04,
+  ),
+];
+
 class SkinDef {
   final String id;
   final String name;
   final int price;
   final CharacterCategory category;
+  final SkinRarity rarity;
   final String unlockHint;
   const SkinDef(
     this.id,
     this.name,
     this.price,
     this.category, {
+    this.rarity = SkinRarity.common,
     this.unlockHint = '',
   });
 }
 
-/// Complete 25-character cosmetic-only 2D sprite roster for APEX.io Phase 1.
+/// Complete 25-character cosmetic-only 2.5D collectible roster for APEX.io.
 const List<SkinDef> kSkins = [
-  SkinDef('fox', 'FOX', 0, CharacterCategory.animals),
-  SkinDef('wolf', 'WOLF', 0, CharacterCategory.animals),
-  SkinDef('tiger', 'TIGER', 0, CharacterCategory.animals),
-  SkinDef('panda', 'PANDA', 0, CharacterCategory.animals),
-  SkinDef('raccoon', 'RACCOON', 450, CharacterCategory.animals, unlockHint: 'N. America'),
-  SkinDef('rabbit', 'RABBIT', 300, CharacterCategory.animals),
-  SkinDef('penguin', 'PENGUIN', 400, CharacterCategory.animals),
-  SkinDef('hammer', 'HAMMER', 0, CharacterCategory.objects),
-  SkinDef('sword', 'SWORD', 0, CharacterCategory.objects),
-  SkinDef('shield', 'SHIELD', 350, CharacterCategory.objects),
-  SkinDef('rocket', 'ROCKET', 0, CharacterCategory.objects),
-  SkinDef('chest', 'CHEST', 450, CharacterCategory.objects),
-  SkinDef('dragon', 'DRAGON', 0, CharacterCategory.fantasy),
-  SkinDef('ghost', 'GHOST', 0, CharacterCategory.fantasy),
-  SkinDef('wizard', 'WIZARD', 550, CharacterCategory.fantasy),
-  SkinDef('knight', 'KNIGHT', 0, CharacterCategory.fantasy),
-  SkinDef('monster', 'MONSTER', 500, CharacterCategory.fantasy),
-  SkinDef('strawberry', 'STRAWBERRY', 400, CharacterCategory.food),
-  SkinDef('burger', 'BURGER', 500, CharacterCategory.food),
-  SkinDef('avocado', 'AVOCADO', 0, CharacterCategory.food),
-  SkinDef('pizza', 'PIZZA', 550, CharacterCategory.food),
-  SkinDef('cactus', 'CACTUS', 600, CharacterCategory.nature),
-  SkinDef('mushroom', 'MUSHROOM', 300, CharacterCategory.nature),
-  SkinDef('tree', 'TREE', 0, CharacterCategory.nature),
-  SkinDef('flower', 'FLOWER', 350, CharacterCategory.nature),
+  SkinDef('fox', 'FOX', 0, CharacterCategory.animals, rarity: SkinRarity.common),
+  SkinDef('wolf', 'WOLF', 0, CharacterCategory.animals, rarity: SkinRarity.rare),
+  SkinDef('tiger', 'TIGER', 0, CharacterCategory.animals, rarity: SkinRarity.epic),
+  SkinDef('panda', 'PANDA', 0, CharacterCategory.animals, rarity: SkinRarity.common),
+  SkinDef('raccoon', 'RACCOON', 450, CharacterCategory.animals, rarity: SkinRarity.rare, unlockHint: 'N. America'),
+  SkinDef('rabbit', 'RABBIT', 300, CharacterCategory.animals, rarity: SkinRarity.common),
+  SkinDef('penguin', 'PENGUIN', 400, CharacterCategory.animals, rarity: SkinRarity.rare),
+  SkinDef('hammer', 'HAMMER', 0, CharacterCategory.objects, rarity: SkinRarity.common),
+  SkinDef('sword', 'SWORD', 0, CharacterCategory.objects, rarity: SkinRarity.rare),
+  SkinDef('shield', 'SHIELD', 350, CharacterCategory.objects, rarity: SkinRarity.rare),
+  SkinDef('rocket', 'ROCKET', 0, CharacterCategory.objects, rarity: SkinRarity.epic),
+  SkinDef('chest', 'CHEST', 450, CharacterCategory.objects, rarity: SkinRarity.legendary),
+  SkinDef('dragon', 'DRAGON', 0, CharacterCategory.fantasy, rarity: SkinRarity.legendary),
+  SkinDef('ghost', 'GHOST', 0, CharacterCategory.fantasy, rarity: SkinRarity.rare),
+  SkinDef('wizard', 'WIZARD', 550, CharacterCategory.fantasy, rarity: SkinRarity.epic),
+  SkinDef('knight', 'KNIGHT', 0, CharacterCategory.fantasy, rarity: SkinRarity.epic),
+  SkinDef('monster', 'MONSTER', 500, CharacterCategory.fantasy, rarity: SkinRarity.epic),
+  SkinDef('strawberry', 'STRAWBERRY', 400, CharacterCategory.food, rarity: SkinRarity.common),
+  SkinDef('burger', 'BURGER', 500, CharacterCategory.food, rarity: SkinRarity.rare),
+  SkinDef('avocado', 'AVOCADO', 0, CharacterCategory.food, rarity: SkinRarity.common),
+  SkinDef('pizza', 'PIZZA', 550, CharacterCategory.food, rarity: SkinRarity.epic),
+  SkinDef('cactus', 'CACTUS', 600, CharacterCategory.nature, rarity: SkinRarity.legendary),
+  SkinDef('mushroom', 'MUSHROOM', 300, CharacterCategory.nature, rarity: SkinRarity.common),
+  SkinDef('tree', 'TREE', 0, CharacterCategory.nature, rarity: SkinRarity.common),
+  SkinDef('flower', 'FLOWER', 350, CharacterCategory.nature, rarity: SkinRarity.rare),
 ];
 
 class PatternDef {

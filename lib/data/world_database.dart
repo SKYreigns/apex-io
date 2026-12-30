@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/services.dart' show rootBundle;
+import '../engine/smooth_contour.dart';
 
 /// Authoritative record for one of the 7 real-world continents.
 /// Antarctica has `isConquestContinent == false` (no sovereign countries).
@@ -123,6 +124,27 @@ class CountryRecord {
         String.fromCharCode(0x1F1E6 + (b - 65));
   }
 
+  /// Deterministic bot population scaled to arena size (excluding player):
+  /// - Small arena: 5–8 bots
+  /// - Medium arena: 12–20 bots
+  /// - Large arena: 30–40 bots
+  int get scaledBotCount {
+    final hash = id.codeUnits.fold<int>(0, (s, c) => (s * 31 + c) & 0xFFFF);
+    return switch (sizeClass) {
+      'small' => 5 + (hash % 4), // 5..8
+      'medium' => 12 + (hash % 5), // 12..16
+      'large' => 16 + (hash % 5), // 16..20
+      'very_large' => 30 + (hash % 6), // 30..35
+      _ => 35 + (hash % 6), // 35..40 (massive)
+    };
+  }
+
+  String get arenaTierLabel => switch (sizeClass) {
+    'small' => 'SMALL',
+    'medium' || 'large' => 'MEDIUM',
+    _ => 'LARGE',
+  };
+
   String get difficultyLabel => switch (sizeClass) {
     'small' => 'Easy',
     'medium' => 'Easy–Med',
@@ -142,26 +164,52 @@ class CountryRecord {
 }
 
 /// Normalized local-projection gameplay geometry for one country.
-/// Derived directly from the SAME authoritative shared-arc dataset as the world map!
+/// Both rendering and outer-boundary gliding collision share the exact same
+/// cached [curves] (Taubin-faired + Catmull-Rom cubic Bezier splines).
 class CountryLocalGeometry {
   final String countryId;
-  final List<List<Offset>> rings; // Normalized inside [0.10..0.90] preserving aspect ratio
+  final List<List<Offset>> rings; // Raw normalized rings inside [0.10..0.90]
+  final List<SmoothClosedCurve> curves; // Unified spline curves (render + physics)
   final Path path;
   final Rect bounds;
+  final Map<Size, List<SmoothClosedCurve>> _scaledCurveCache = {};
+  final Map<Size, Path> _scaledPathCache = {};
 
   CountryLocalGeometry({
     required this.countryId,
     required this.rings,
+    required this.curves,
     required this.path,
     required this.bounds,
   });
 
-  /// Returns true if normalized coordinate (nx, ny) in [0..1] lies inside any component ring.
+  /// Returns true if normalized coordinate (nx, ny) in [0..1] lies inside any smooth curve.
   bool containsNormalized(double nx, double ny) {
-    for (final ring in rings) {
-      if (_pointInRing(ring, nx, ny)) return true;
+    final pt = Offset(nx, ny);
+    for (final c in curves) {
+      if (c.contains(pt)) return true;
     }
     return false;
+  }
+
+  /// Cached world-space [SmoothClosedCurve]s scaled identically to [buildArenaPath].
+  List<SmoothClosedCurve> arenaCurves(Size arenaSize) {
+    return _scaledCurveCache.putIfAbsent(arenaSize, () {
+      return curves
+          .map((c) => c.scaled(arenaSize.width, arenaSize.height))
+          .toList(growable: false);
+    });
+  }
+
+  /// Cached world-space smooth cubic Bezier [Path] scaled to [arenaSize].
+  Path buildArenaPath(Size arenaSize) {
+    return _scaledPathCache.putIfAbsent(arenaSize, () {
+      final out = Path();
+      for (final c in arenaCurves(arenaSize)) {
+        c.appendToPath(out, tension: 0.90);
+      }
+      return out;
+    });
   }
 
   static bool _pointInRing(List<Offset> ring, double x, double y) {
@@ -290,76 +338,67 @@ class WorldDatabase {
     });
   }
 
-  /// Builds world-space canvas Path scaled to `size`.
+  /// Builds world-space canvas Path scaled to `size` using endpoint-pinned smooth
+  /// Catmull-Rom cubic curves so shared-arc boundaries stay gap-free yet silky.
   Path buildWorldPath(String countryId, Size size) {
     final rings = getWorldRings(countryId);
     final path = Path();
     for (final ring in rings) {
       if (ring.length < 3) continue;
-      path.moveTo(ring.first.dx * size.width, ring.first.dy * size.height);
-      for (var i = 1; i < ring.length; i++) {
-        path.lineTo(ring[i].dx * size.width, ring[i].dy * size.height);
-      }
-      path.close();
+      final scaled = ring
+          .map((p) => Offset(p.dx * size.width, p.dy * size.height))
+          .toList(growable: false);
+      appendSmoothPinnedRingToPath(path, scaled, tension: 0.72);
     }
     return path;
   }
 
-  /// Builds Antarctica visual Path (non-conquest 7th continent).
+  /// Builds Antarctica visual Path (non-conquest 7th continent) with smooth curves.
   Path buildAntarcticaPath(Size size) {
     final path = Path();
     for (final ring in antarcticaWorldRings) {
       if (ring.length < 3) continue;
-      path.moveTo(ring.first.dx * size.width, ring.first.dy * size.height);
-      for (var i = 1; i < ring.length; i++) {
-        path.lineTo(ring[i].dx * size.width, ring[i].dy * size.height);
-      }
-      path.close();
+      final scaled = ring
+          .map((p) => Offset(p.dx * size.width, p.dy * size.height))
+          .toList(growable: false);
+      appendSmoothPinnedRingToPath(path, scaled, tension: 0.72);
     }
     return path;
   }
 
-  /// Derives normalized local-projection gameplay geometry for a country:
-  /// - Unwraps longitudes across the ±180° antimeridian (Russia, NZ, Fiji)
-  /// - Keeps nearby islands/archipelagos while trimming trans-oceanic exclaves
-  ///   (e.g., French Guiana from Metropolitan France) so gameplay stays crisp
-  /// - Uses cos(centerLat) aspect correction so shapes stay geographically true!
+  /// Derives normalized local-projection gameplay geometry for a country with
+  /// area-preserving Taubin fairing + Catmull-Rom cubic Bezier splines.
   CountryLocalGeometry getLocalGeometry(String countryId) {
     return _localGeomCache.putIfAbsent(countryId, () {
-      final c = _countryById[countryId];
-      if (c == null) {
+      CountryLocalGeometry buildFallback() {
         final fallback = [
           const Offset(0.2, 0.2),
           const Offset(0.8, 0.2),
           const Offset(0.8, 0.8),
           const Offset(0.2, 0.8),
         ];
-        final p = Path()..addPolygon(fallback, true);
+        final curve = SmoothClosedCurve.fromPolygon(
+          fallback,
+          taubinIterations: 2,
+          targetKnots: 32,
+          bezierSubdivisions: 4,
+          tension: 0.88,
+        );
         return CountryLocalGeometry(
           countryId: countryId,
           rings: [fallback],
-          path: p,
-          bounds: const Rect.fromLTWH(0.2, 0.2, 0.6, 0.6),
+          curves: [curve],
+          path: curve.toCubicPath(tension: 0.88),
+          bounds: curve.bounds,
         );
       }
+
+      final c = _countryById[countryId];
+      if (c == null) return buildFallback();
 
       final rawRings = _decodeRings(c.rings, _arcsLatLon);
-      if (rawRings.isEmpty) {
-        final fallback = [
-          const Offset(0.2, 0.2),
-          const Offset(0.8, 0.2),
-          const Offset(0.8, 0.8),
-          const Offset(0.2, 0.8),
-        ];
-        return CountryLocalGeometry(
-          countryId: countryId,
-          rings: [fallback],
-          path: Path()..addPolygon(fallback, true),
-          bounds: const Rect.fromLTWH(0.2, 0.2, 0.6, 0.6),
-        );
-      }
+      if (rawRings.isEmpty) return buildFallback();
 
-      // Compute primary ring center for antimeridian unwrap + exclave filtering
       final primary = rawRings.first;
       final refLon = primary.first.dx;
       List<Offset> unwrap(List<Offset> ring) => ring.map((pt) {
@@ -377,9 +416,6 @@ class WorldDatabase {
       final pCx = primaryU.fold<double>(0, (s, p) => s + p.dx) / primaryU.length;
       final pCy = primaryU.fold<double>(0, (s, p) => s + p.dy) / primaryU.length;
 
-      // Keep components within reasonable regional distance of the main landmass
-      // (preserves Corsica with France, Hawaii/Alaska proximity? exclude distant >40° exclaves
-      // like French Guiana from France while preserving multi-island archipelagos like JPN/IDN/PHL/NZL/FJI!)
       final maxDelta = (c.id == 'rus' || c.id == 'can') ? 100.0 : (c.id == 'idn' ? 40.0 : 28.0);
       final kept = <List<Offset>>[primaryU];
       for (var i = 1; i < rawRings.length; i++) {
@@ -391,13 +427,12 @@ class WorldDatabase {
         }
       }
 
-      // Local equirectangular projection with cos(lat) horizontal correction
       final cosLat = math.cos(pCy * math.pi / 180.0).abs().clamp(0.28, 1.0);
       double minX = double.infinity, maxX = -double.infinity;
       double minY = double.infinity, maxY = -double.infinity;
       final projRings = kept.map((r) => r.map((pt) {
         final x = (pt.dx - pCx) * cosLat;
-        final y = -(pt.dy - pCy); // flip latitude to screen Y-down
+        final y = -(pt.dy - pCy);
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -407,7 +442,6 @@ class WorldDatabase {
 
       final spanX = math.max(1e-6, maxX - minX);
       final spanY = math.max(1e-6, maxY - minY);
-      // Fit cleanly inside [0.10..0.90] x [0.10..0.90] preserving real aspect ratio
       const targetW = 0.80;
       const targetH = 0.78;
       final scale = math.min(targetW / spanX, targetH / spanY);
@@ -418,37 +452,42 @@ class WorldDatabase {
           .map((r) => r.map((pt) => Offset(pt.dx * scale + offX, pt.dy * scale + offY)).toList())
           .toList();
 
+      final curves = <SmoothClosedCurve>[];
       final path = Path();
       for (final r in normRings) {
         if (r.length < 3) continue;
-        path.moveTo(r.first.dx, r.first.dy);
-        for (var i = 1; i < r.length; i++) {
-          path.lineTo(r[i].dx, r[i].dy);
-        }
-        path.close();
+        final perim = computeClosedPerimeter(r);
+        if (perim < 0.04) continue;
+        final curve = SmoothClosedCurve.fromPolygon(
+          r,
+          taubinIterations: 3,
+          lambda: 0.44,
+          mu: -0.46,
+          targetSpacing: 0.018,
+          minKnots: 18,
+          maxKnots: 180,
+          bezierSubdivisions: 4,
+          tension: 0.90,
+        );
+        curves.add(curve);
+        curve.appendToPath(path, tension: 0.90);
       }
+
+      if (curves.isEmpty) return buildFallback();
+
       return CountryLocalGeometry(
         countryId: countryId,
         rings: normRings,
+        curves: curves,
         path: path,
         bounds: path.getBounds(),
       );
     });
   }
 
-  /// Builds scaled gameplay Path inside `arenaSize`.
+  /// Builds cached smooth cubic Bezier gameplay Path inside `arenaSize`.
   Path buildLocalArenaPath(String countryId, Size arenaSize) {
-    final g = getLocalGeometry(countryId);
-    final path = Path();
-    for (final ring in g.rings) {
-      if (ring.length < 3) continue;
-      path.moveTo(ring.first.dx * arenaSize.width, ring.first.dy * arenaSize.height);
-      for (var i = 1; i < ring.length; i++) {
-        path.lineTo(ring[i].dx * arenaSize.width, ring[i].dy * arenaSize.height);
-      }
-      path.close();
-    }
-    return path;
+    return getLocalGeometry(countryId).buildArenaPath(arenaSize);
   }
 
   /// Hit-test a normalized Robinson coordinate (nx, ny) against unlocked/all countries.

@@ -10,6 +10,7 @@ import 'ui/armory_sheet.dart';
 import 'ui/hud_overlay.dart';
 import 'ui/lobby_screen.dart';
 import 'ui/missions_sheet.dart';
+import 'ui/mode_select_sheet.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'ui/world_atlas_sheet.dart';
@@ -63,6 +64,7 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
 
   bool _showArmory = false;
   bool _showAtlas = false;
+  bool _showModes = false;
   bool _showMissions = false;
   bool _showRanks = false;
   bool _showSettings = false;
@@ -114,12 +116,13 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
     super.dispose();
   }
 
-  bool get _anyModalOpen => _showArmory || _showAtlas || _showMissions || _showRanks || _showSettings;
+  bool get _anyModalOpen => _showArmory || _showAtlas || _showModes || _showMissions || _showRanks || _showSettings;
 
   void _closeAllModals() {
     setState(() {
       _showArmory = false;
       _showAtlas = false;
+      _showModes = false;
       _showMissions = false;
       _showRanks = false;
       _showSettings = false;
@@ -129,7 +132,11 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
   void _handleKey(KeyEvent e) {
     if (e is KeyDownEvent) {
       _pressed.add(e.logicalKey);
-      if (e.logicalKey == LogicalKeyboardKey.keyP || e.logicalKey == LogicalKeyboardKey.escape) {
+      if (e.logicalKey == LogicalKeyboardKey.space ||
+          e.logicalKey == LogicalKeyboardKey.shiftLeft ||
+          e.logicalKey == LogicalKeyboardKey.shiftRight) {
+        _engine.triggerBoost();
+      } else if (e.logicalKey == LogicalKeyboardKey.keyP || e.logicalKey == LogicalKeyboardKey.escape) {
         if (_anyModalOpen) {
           _closeAllModals();
         } else {
@@ -196,6 +203,7 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
                   _atlasInitialCountryId = widget.profile.conquest?.selectedCountryId;
                   _showAtlas = true;
                 }),
+                onOpenModes: () => setState(() => _showModes = true),
                 onOpenMissions: () => setState(() => _showMissions = true),
                 onOpenRanks: () => setState(() => _showRanks = true),
                 onOpenSettings: () => setState(() => _showSettings = true),
@@ -229,6 +237,17 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
                 onPlayCountry: (countryId) {
                   setState(() => _showAtlas = false);
                   _engine.startMatch(countryId: countryId);
+                },
+              ),
+
+            // Game Mode Selection
+            if (_showModes)
+              ModeSelectSheet(
+                engine: _engine,
+                onClose: () => setState(() => _showModes = false),
+                onPlayMode: (mode) {
+                  setState(() => _showModes = false);
+                  _engine.startMatch(mode: mode);
                 },
               ),
 
@@ -483,10 +502,14 @@ class _GameShellState extends State<GameShell> with SingleTickerProviderStateMix
                           Row(
                             children: [
                               _resultStat('PERMANENT', '${totalPct.toStringAsFixed(1)}%', ApexColors.skyBlueDeep),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 5),
                               _resultStat('NEW AREA', '+${newPct.toStringAsFixed(1)}%', ApexColors.mintDeep),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 5),
                               _resultStat('REPEAT', '${repeatPct.toStringAsFixed(1)}%', ApexColors.goldDeep),
+                              const SizedBox(width: 5),
+                              _resultStat('RANK', '#${_engine.getPlayerRank()}', ApexColors.navy),
+                              const SizedBox(width: 5),
+                              _resultStat('KO', '${_engine.runKills}', ApexColors.coralDeep),
                             ],
                           ),
                           const SizedBox(height: 8),

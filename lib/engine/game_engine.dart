@@ -71,6 +71,44 @@ class FeedEntry {
   FeedEntry(this.text, this.color) : life = 4.5;
 }
 
+/// Distinct, interruptible boost animation phases following anticipation ->
+/// forward burst -> recovery principles.
+enum BoostPhase { ready, anticipation, burst, recovery }
+
+/// Authoritative liquid-paint capture wave animation bound strictly to the
+/// actually awarded newly-captured territory geometry (`deltaPath`).
+class CapturePaintAnimation {
+  final int entityId;
+  final Offset origin;
+  final double maxRadius;
+  final Path deltaPath;
+  final Rect deltaBounds;
+  final Color fillColor;
+  final Color lightColor;
+  final Color deepColor;
+  final Color rimColor;
+  final double duration;
+  final bool isPlayer;
+  double elapsed = 0.0;
+
+  CapturePaintAnimation({
+    required this.entityId,
+    required this.origin,
+    required this.maxRadius,
+    required this.deltaPath,
+    required this.deltaBounds,
+    required this.fillColor,
+    required this.lightColor,
+    required this.deepColor,
+    required this.rimColor,
+    this.duration = 0.48,
+    required this.isPlayer,
+  });
+
+  double get progress => (elapsed / duration).clamp(0.0, 1.0);
+  bool get isDone => elapsed >= duration;
+}
+
 class EmpireEntity {
   final int id;
   final bool isPlayer;
@@ -81,14 +119,34 @@ class EmpireEntity {
   String trailId;
 
   bool alive = true;
+  // Outer-boundary gliding state (never applies to captured territory borders)
   bool onBoundaryGlide = false;
+  double glideBlend = 0.0; // Smooth 0..1 acceleration/deceleration ramp
+  double glideDirSign = 0.0; // Hysteresis-stabilized tangent traversal (-1/+1)
+  int glideCurveIndex = -1; // Sticky island curve index for archipelagos
+  Offset glideNormal = Offset.zero;
+  Offset glideTangent = Offset.zero;
+  double currentSpeedMul = 1.0;
+
+  // Natural locomotion & velocity-synced animation state
   Offset pos;
   double angle;
   double baseSpeed;
+  double currentSpeed = 0; // Smoothed forward speed (px/s)
+  double turnLean = 0; // Lateral lean during turning (-1..1)
+  double runPhase = 0; // Stride phase driven strictly by velocity
   final List<Offset> trail = [];
 
+  // Boost state machine (anticipation -> burst -> recovery)
   double energy = 100;
+  BoostPhase boostPhase = BoostPhase.ready;
+  double boostTimer = 0;
+  double boostCooldown = 0;
+  double boostScaleX = 1.0; // Stretch along heading
+  double boostScaleY = 1.0; // Squash perpendicular to heading
+  double boostIntensity = 0.0; // 0..1 for motion streak/speed lines
   bool dashing = false;
+
   bool recalling = false;
   Offset? recallTarget;
   double recallTimer = 0;
@@ -132,9 +190,11 @@ class EmpireEntity {
     required this.angle,
     required this.baseSpeed,
     required this.personality,
-  });
+  }) : currentSpeed = baseSpeed * 0.85;
 
   EmpireColor get color => kEmpireColors[colorIdx % kEmpireColors.length];
+  bool get isBoosting => boostPhase == BoostPhase.anticipation || boostPhase == BoostPhase.burst;
+  bool get canBoost => energy >= GameEngine.boostEnergyCost && boostCooldown <= 0 && boostPhase == BoostPhase.ready;
 }
 
 class GameEngine extends ChangeNotifier {
@@ -146,10 +206,45 @@ class GameEngine extends ChangeNotifier {
   static const Size worldSize = Size(worldW, worldH);
   static const int totalCells = cols * rows;
   static const bool phase1ClassicOnly = true;
-  static const double boundaryGlideSpeedMul = 1.16;
 
-  static const _botNames = ['Vex', 'Nova', 'Mira', 'Atlas', 'Sora', 'Zed', 'Kairo', 'Luma'];
-  static const _botSkins = ['wolf', 'panda', 'tiger', 'knight', 'dragon', 'raccoon'];
+  /// Paper.io 2-style outer-boundary glide bonus (within 1.15x - 1.20x spec).
+  static const double boundaryGlideSpeedMul = 1.18;
+  static const double boundaryClearance = 13.0;
+  static const double boundaryGlideBand = 40.0;
+
+  /// Independent collision vs. visual radii (visual prominence without unfair hits!)
+  static const double playerRenderRadius = 25.0;
+  static const double botRenderRadius = 20.5;
+  static const double collisionRadius = 11.5;
+  static const double trailCutRadius = 15.0;
+
+  /// Boost tuning parameters (anticipation -> burst -> recovery)
+  static const double boostEnergyCost = 34.0;
+  static const double boostEnergyRegen = 15.5;
+  static const double boostAnticipationDur = 0.08;
+  static const double boostBurstDur = 0.50;
+  static const double boostRecoveryDur = 0.18;
+  static const double boostCooldownDur = 0.30;
+  static const double boostBurstSpeedMul = 1.56;
+
+  /// Bounded VFX & rebuild budgets (60 FPS mobile safety even with 40 bots)
+  static const int maxParticles = 140;
+  static const int maxAfterimages = 48;
+  static const int maxShockwaves = 12;
+  static const int maxCaptureAnims = 8;
+  static const int maxDirtyPathsPerFrame = 6;
+
+  static const _botNames = [
+    'Vex', 'Nova', 'Mira', 'Atlas', 'Sora', 'Zed', 'Kairo', 'Luma',
+    'Riven', 'Kira', 'Nyx', 'Orin', 'Tala', 'Milo', 'Zara', 'Jett',
+    'Ares', 'Lyra', 'Kade', 'Vega', 'Dax', 'Sol', 'Ember', 'Aria',
+    'Reko', 'Finn', 'Iris', 'Onyx', 'Cora', 'Bram', 'Koa', 'Suri',
+    'Bex', 'Theo', 'Cleo', 'Axi', 'Toby', 'Zuri', 'Mori', 'Hana',
+  ];
+  static const _botSkins = [
+    'wolf', 'panda', 'tiger', 'knight', 'dragon', 'raccoon',
+    'rabbit', 'penguin', 'sword', 'shield', 'rocket', 'wizard',
+  ];
   static const _personalities = ['expander', 'hunter', 'opportunist', 'defender'];
 
   final PlayerProfile profile;
@@ -158,14 +253,16 @@ class GameEngine extends ChangeNotifier {
   // Authoritative grids
   final Uint8List grid = Uint8List(totalCells);
   final Uint8List playableMask = Uint8List(totalCells);
-  final Uint8List permanentMaskGrid = Uint8List(totalCells); // Previously owned cells loaded at match start
-  final Uint8List capturedThisMatchGrid = Uint8List(totalCells); // Exact cells player captured this match
+  final Uint8List permanentMaskGrid = Uint8List(totalCells);
+  final Uint8List capturedThisMatchGrid = Uint8List(totalCells);
+  final Uint8List _deltaMask = Uint8List(totalCells);
   int playableCells = totalCells;
   final Int32List _compId = Int32List(totalCells);
   final Int32List _stack = Int32List(totalCells);
   final Int32List cellCounts = Int32List(64);
 
-  // Cached smooth contour for pre-owned permanent territory overlay
+  /// Cached smooth outer-boundary splines shared 1:1 with GamePainter.
+  List<SmoothClosedCurve> activeArenaCurves = const [];
   Path permanentSmoothPath = Path();
 
   final List<EmpireEntity> entities = [];
@@ -176,9 +273,11 @@ class GameEngine extends ChangeNotifier {
   final List<FloatingPopup> popups = [];
   final List<Afterimage> afterimages = [];
   final List<FeedEntry> feed = [];
+  final List<CapturePaintAnimation> captureAnims = [];
 
   EmpireEntity? player;
   MatchPhase phase = MatchPhase.lobby;
+  GameModeId activeMode = GameModeId.conquest;
   MatchCommitOutcome? lastCommitOutcome;
   String? currentMatchTxId;
   String activeCountryId = 'usa';
@@ -186,11 +285,12 @@ class GameEngine extends ChangeNotifier {
   String activeCountryIso2 = 'US';
   String activeContinentId = 'north_america';
   String activeContinentName = 'North America';
-  int activeBotCount = 4;
+  int activeBotCount = 12;
   double activeBotSpeedMul = 1.0;
 
   Offset camPos = const Offset(worldW / 2, worldH / 2);
-  double camZoom = 0.72;
+  Offset _camLookAhead = Offset.zero;
+  double camZoom = 0.78;
   double shake = 0;
   double time = 0;
   double modeTimeLeft = 180;
@@ -211,6 +311,7 @@ class GameEngine extends ChangeNotifier {
   bool dashInput = false;
 
   int _nextId = 1;
+  int _tickCount = 0;
   double _uiEmitTimer = 0;
 
   GameEngine(this.profile) {
@@ -218,20 +319,28 @@ class GameEngine extends ChangeNotifier {
     setupMatch(demo: true);
   }
 
+  GameModeDef get activeModeDef =>
+      kGameModes.firstWhere((m) => m.id == activeMode, orElse: () => kGameModes.first);
   CountryRecord? get activeCountryRecord => profile.worldDb?.countryById(activeCountryId);
   int get currentRivalCount => activeBotCount;
   int get aliveRivalsCount => entities.where((e) => !e.isPlayer && e.alive).length;
 
+  void setGameMode(GameModeId mode) {
+    activeMode = mode;
+    notifyListeners();
+  }
+
   void _syncActiveCountryMeta(String countryId) {
     final rec = profile.worldDb?.countryById(countryId);
+    final modeBonus = activeModeDef.botSpeedBonus;
     if (rec != null) {
       activeCountryId = rec.id;
       activeCountryName = rec.name;
       activeCountryIso2 = rec.iso2;
       activeContinentId = rec.continentId;
       activeContinentName = profile.worldDb?.continentById(rec.continentId)?.name ?? rec.continentId;
-      activeBotCount = rec.botCount;
-      activeBotSpeedMul = rec.botSpeedMul;
+      activeBotCount = rec.scaledBotCount;
+      activeBotSpeedMul = rec.botSpeedMul * modeBonus;
       profile.activeCountryId = rec.id;
       profile.activeContinentId = rec.continentId;
       profile.conquest?.selectedCountryId = rec.id;
@@ -242,8 +351,8 @@ class GameEngine extends ChangeNotifier {
       activeCountryIso2 = 'US';
       activeContinentId = 'north_america';
       activeContinentName = 'North America';
-      activeBotCount = 3;
-      activeBotSpeedMul = 0.96;
+      activeBotCount = 6; // Small fallback arena (5-8 bots)
+      activeBotSpeedMul = 0.96 * modeBonus;
     }
   }
 
@@ -271,19 +380,37 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  void startMatch({String? countryId}) {
+  void startMatch({String? countryId, GameModeId? mode}) {
+    if (mode != null) activeMode = mode;
     if (countryId != null) {
       _syncActiveCountryMeta(countryId);
       profile.save();
     } else if (profile.worldDb != null && profile.conquest != null) {
       _syncActiveCountryMeta(profile.conquest!.selectedCountryId);
+    } else {
+      _syncActiveCountryMeta(activeCountryId);
     }
     lastCommitOutcome = null;
     currentMatchTxId = profile.conquest?.createMatchTxId(activeCountryId) ?? 'tx_${DateTime.now().microsecondsSinceEpoch}';
     setupMatch(demo: false);
     phase = MatchPhase.playing;
-    _showBanner('$activeCountryName — CAPTURE TERRITORY!', profile.color.fill);
+    player?.shieldTimer = 1.8;
+    _showBanner('$activeCountryName — ${activeModeDef.title}!', profile.color.fill);
     _hapticMedium();
+    notifyListeners();
+  }
+
+  /// Triggers a distinct anticipation -> burst -> recovery boost lunge for the player.
+  void triggerBoost() {
+    final p = player;
+    if (p == null || !p.alive || phase != MatchPhase.playing) return;
+    if (!p.canBoost) return;
+    p.energy = (p.energy - boostEnergyCost).clamp(0.0, 100.0);
+    p.boostPhase = BoostPhase.anticipation;
+    p.boostTimer = boostAnticipationDur;
+    p.boostCooldown = boostCooldownDur;
+    p.dashing = true;
+    _hapticLight();
     notifyListeners();
   }
 
@@ -316,7 +443,9 @@ class GameEngine extends ChangeNotifier {
     popups.clear();
     afterimages.clear();
     feed.clear();
+    captureAnims.clear();
     _nextId = 1;
+    _tickCount = 0;
 
     runKills = 0;
     runCoins = 0;
@@ -324,11 +453,12 @@ class GameEngine extends ChangeNotifier {
     runPeakPct = 0;
     runWon = false;
     runReason = '';
-    modeTimeLeft = 180;
+    modeTimeLeft = activeModeDef.timeLimitSeconds.toDouble();
     dangerLevel = 0;
     shake = 0;
     steerAngle = null;
     dashInput = false;
+    _camLookAhead = Offset.zero;
 
     _buildCountryMask(activeCountryId);
     _loadPersistentOwnershipOverlay(activeCountryId);
@@ -345,11 +475,13 @@ class GameEngine extends ChangeNotifier {
     );
 
     final usedNames = {player!.name};
-    for (var i = 0; i < currentRivalCount; i++) {
+    final rivalTarget = demo ? math.min(currentRivalCount, 10) : currentRivalCount;
+    for (var i = 0; i < rivalTarget; i++) {
       var bn = _botNames[i % _botNames.length];
-      if (usedNames.contains(bn)) bn = _botNames[(i + 3) % _botNames.length];
+      if (usedNames.contains(bn)) bn = '${_botNames[(i + 5) % _botNames.length]}${i + 1}';
       usedNames.add(bn);
-      final sp = _findCountrySpawn(minDist: 210);
+      final minSpawnGap = rivalTarget >= 25 ? 105.0 : (rivalTarget >= 12 ? 150.0 : 195.0);
+      final sp = _findCountrySpawn(minDist: minSpawnGap);
       _spawnEntity(
         isPlayer: false,
         name: bn,
@@ -362,15 +494,34 @@ class GameEngine extends ChangeNotifier {
     }
 
     camPos = player!.pos;
-    camZoom = demo ? 0.54 : 0.84;
+    camZoom = demo ? 0.56 : 0.90;
     runPeakPct = _pctOf(player!);
-    _rebuildDirtyPaths();
+    _rebuildDirtyPaths(forceAll: true);
   }
 
-  /// Rasterizes the active country's authoritative local geometry into `playableMask`.
+  /// Rasterizes the active country's unified smooth spline geometry into
+  /// `playableMask` AND caches `activeArenaCurves` so rendering & collision align 1:1.
   void _buildCountryMask(String countryId) {
     final db = profile.worldDb;
     final localGeom = db?.getLocalGeometry(countryId);
+    if (localGeom != null) {
+      activeArenaCurves = localGeom.arenaCurves(worldSize);
+    } else {
+      final fallback = [
+        const Offset(worldW * 0.14, worldH * 0.14),
+        const Offset(worldW * 0.86, worldH * 0.14),
+        const Offset(worldW * 0.86, worldH * 0.86),
+        const Offset(worldW * 0.14, worldH * 0.86),
+      ];
+      activeArenaCurves = [
+        SmoothClosedCurve.fromPolygon(
+          fallback,
+          taubinIterations: 2,
+          targetKnots: 48,
+          bezierSubdivisions: 4,
+        ),
+      ];
+    }
     var count = 0;
     for (var y = 0; y < rows; y++) {
       final ny = (y + 0.5) / rows;
@@ -504,7 +655,7 @@ class GameEngine extends ChangeNotifier {
       angle: _rng.nextDouble() * math.pi * 2,
       baseSpeed: isPlayer ? 208 : (168 + _rng.nextDouble() * 14) * activeBotSpeedMul,
       personality: _personalities[_rng.nextInt(_personalities.length)],
-    );
+    )..shieldTimer = (isPlayer && !phase.name.contains('lobby')) ? 1.8 : 0.0;
     entities.add(ent);
     _claimCircle(ent, pos, 3.0);
     return ent;
@@ -513,18 +664,48 @@ class GameEngine extends ChangeNotifier {
   int _cellX(double wx) => (wx / cellSize).floor().clamp(0, cols - 1);
   int _cellY(double wy) => (wy / cellSize).floor().clamp(0, rows - 1);
 
-  bool _isNearCoastline(Offset pos) {
-    final cx = _cellX(pos.dx);
-    final cy = _cellY(pos.dy);
-    if (cx <= 0 || cx >= cols - 1 || cy <= 0 || cy >= rows - 1) return true;
-    return playableMask[cy * cols + (cx - 1)] == 0 ||
-        playableMask[cy * cols + (cx + 1)] == 0 ||
-        playableMask[(cy - 1) * cols + cx] == 0 ||
-        playableMask[(cy + 1) * cols + cx] == 0 ||
-        playableMask[cy * cols + math.max(0, cx - 2)] == 0 ||
-        playableMask[cy * cols + math.min(cols - 1, cx + 2)] == 0 ||
-        playableMask[math.max(0, cy - 2) * cols + cx] == 0 ||
-        playableMask[math.min(rows - 1, cy + 2) * cols + cx] == 0;
+  ({CurveQuery query, int curveIndex})? _queryNearestArenaCurve(
+    Offset pos, {
+    int preferIndex = -1,
+  }) {
+    if (activeArenaCurves.isEmpty) return null;
+
+    if (preferIndex >= 0 && preferIndex < activeArenaCurves.length) {
+      final c = activeArenaCurves[preferIndex];
+      if (c.contains(pos)) {
+        return (query: c.query(pos, knownInside: true), curveIndex: preferIndex);
+      }
+      final q = c.query(pos, knownInside: false);
+      if (q.distance <= boundaryGlideBand * 1.4) {
+        return (query: q, curveIndex: preferIndex);
+      }
+    }
+
+    for (var i = 0; i < activeArenaCurves.length; i++) {
+      final c = activeArenaCurves[i];
+      if (c.contains(pos)) {
+        return (query: c.query(pos, knownInside: true), curveIndex: i);
+      }
+    }
+
+    CurveQuery? bestQ;
+    var bestIdx = 0;
+    for (var i = 0; i < activeArenaCurves.length; i++) {
+      final q = activeArenaCurves[i].query(pos, knownInside: false);
+      if (bestQ == null || q.distance < bestQ.distance) {
+        bestQ = q;
+        bestIdx = i;
+      }
+    }
+    return bestQ == null ? null : (query: bestQ, curveIndex: bestIdx);
+  }
+
+  /// Checks whether [pos] lies inside the authoritative smooth outer boundary.
+  bool isInsideOuterBoundary(Offset pos) {
+    for (final c in activeArenaCurves) {
+      if (c.contains(pos)) return true;
+    }
+    return false;
   }
 
   void _claimCircle(EmpireEntity ent, Offset center, double rCells) {
@@ -584,19 +765,34 @@ class GameEngine extends ChangeNotifier {
     return list;
   }
 
-  void _rebuildDirtyPaths() {
+  void _rebuildDirtyPaths({bool forceAll = false}) {
+    var rebuilt = 0;
+    // Always rebuild the player's own contour first so feedback is zero-latency
+    if (player != null && player!.alive && player!.pathDirty) {
+      player!.pathDirty = false;
+      player!.smoothPath = buildSmoothTerritoryPath(
+        grid: grid,
+        cols: cols,
+        rows: rows,
+        entityId: player!.id,
+        cellSize: cellSize,
+      );
+      player!.smoothBounds = player!.smoothPath.getBounds();
+      rebuilt++;
+    }
     for (final e in entities) {
-      if (e.alive && e.pathDirty) {
-        e.pathDirty = false;
-        e.smoothPath = buildSmoothTerritoryPath(
-          grid: grid,
-          cols: cols,
-          rows: rows,
-          entityId: e.id,
-          cellSize: cellSize,
-        );
-        e.smoothBounds = e.smoothPath.getBounds();
-      }
+      if (!e.alive || !e.pathDirty) continue;
+      if (!forceAll && rebuilt >= maxDirtyPathsPerFrame) break;
+      e.pathDirty = false;
+      e.smoothPath = buildSmoothTerritoryPath(
+        grid: grid,
+        cols: cols,
+        rows: rows,
+        entityId: e.id,
+        cellSize: cellSize,
+      );
+      e.smoothBounds = e.smoothPath.getBounds();
+      rebuilt++;
     }
   }
 
@@ -618,6 +814,7 @@ class GameEngine extends ChangeNotifier {
         }
         grid[idx] = ent.id;
         cellCounts[ent.id]++;
+        _deltaMask[idx] = 1;
         if (ent.isPlayer && phase == MatchPhase.playing) {
           capturedThisMatchGrid[idx] = 1;
         }
@@ -633,6 +830,8 @@ class GameEngine extends ChangeNotifier {
     final eid = ent.id;
     final before = cellCounts[eid];
     final touched = <int>{};
+    final closureOrigin = ent.pos;
+    _deltaMask.fillRange(0, totalCells, 0);
 
     for (var i = 0; i < ent.trail.length - 1; i++) {
       _stampTrailLine(ent, ent.trail[i], ent.trail[i + 1], touched);
@@ -693,6 +892,7 @@ class GameEngine extends ChangeNotifier {
           }
           grid[i] = eid;
           cellCounts[eid]++;
+          _deltaMask[i] = 1;
           if (ent.isPlayer && phase == MatchPhase.playing) {
             capturedThisMatchGrid[i] = 1;
           }
@@ -716,16 +916,52 @@ class GameEngine extends ChangeNotifier {
       final capPos = fillCount > 0
           ? Offset(sumX / fillCount * cellSize, sumY / fillCount * cellSize)
           : ent.pos;
-      ent.energy = math.min(100, ent.energy + math.min(60, gained * 0.7));
+      ent.energy = math.min(100, ent.energy + math.min(58, gained * 0.85));
       ent.combo = (ent.comboTimer > 0 && gained >= 5) ? math.min(8, ent.combo + 1) : (gained >= 5 ? 1 : ent.combo);
       ent.comboTimer = 7.0;
       ent.squash = 1.0;
 
-      shockwaves.add(Shockwave(capPos, math.min(160, 48 + gained * 0.8), ent.color.fill));
-      _spawnBurst(capPos, ent.color.fill, math.min(20, 5 + gained ~/ 6), 190);
+      // Authoritative liquid-paint spread bound strictly to the newly awarded delta cells!
+      final shouldAnimate = ent.isPlayer || gained >= 10;
+      if (shouldAnimate) {
+        final deltaPath = buildSmoothMaskPath(
+          mask: _deltaMask,
+          cols: cols,
+          rows: rows,
+          cellSize: cellSize,
+          smoothIterations: 4,
+        );
+        final deltaBounds = deltaPath.getBounds();
+        if (!deltaBounds.isEmpty) {
+          var maxR = 48.0;
+          for (final pt in [deltaBounds.topLeft, deltaBounds.topRight, deltaBounds.bottomLeft, deltaBounds.bottomRight]) {
+            maxR = math.max(maxR, (pt - closureOrigin).distance + 26.0);
+          }
+          final col = ent.color;
+          captureAnims.add(CapturePaintAnimation(
+            entityId: eid,
+            origin: closureOrigin,
+            maxRadius: maxR,
+            deltaPath: deltaPath,
+            deltaBounds: deltaBounds,
+            fillColor: col.fill,
+            lightColor: col.light,
+            deepColor: col.deep,
+            rimColor: col.rim,
+            duration: (0.36 + (gained / 150.0) * 0.24).clamp(0.36, 0.60),
+            isPlayer: ent.isPlayer,
+          ));
+          if (captureAnims.length > maxCaptureAnims) captureAnims.removeAt(0);
+        }
+      }
+
+      if (shockwaves.length < maxShockwaves) {
+        shockwaves.add(Shockwave(capPos, math.min(155, 50 + gained * 0.8), ent.color.fill));
+      }
+      _spawnBurst(capPos, ent.color.fill, ent.isPlayer ? math.min(14, 4 + gained ~/ 9) : 4, 165);
 
       if (ent == player && phase == MatchPhase.playing) {
-        if (gained >= 28) shake = math.max(shake, 5.5);
+        if (gained >= 28) shake = math.max(shake, 4.2);
         _hapticLight();
         final pctStr = (gained / math.max(1, playableCells) * 100).toStringAsFixed(1);
         popups.add(FloatingPopup(capPos, '+$pctStr%', ent.color.fill, scale: gained >= 35 ? 1.25 : 1.0));
@@ -884,14 +1120,15 @@ class GameEngine extends ChangeNotifier {
   }
 
   void _spawnBurst(Offset pos, Color color, int count, double speed) {
-    for (var i = 0; i < count; i++) {
+    final allowed = math.min(count, maxParticles - particles.length);
+    for (var i = 0; i < allowed; i++) {
       final a = _rng.nextDouble() * math.pi * 2;
       final v = (0.35 + _rng.nextDouble() * 0.85) * speed;
       particles.add(Particle(
         pos,
         Offset(math.cos(a) * v, math.sin(a) * v),
-        3.0 + _rng.nextDouble() * 4.5,
-        0.35 + _rng.nextDouble() * 0.45,
+        3.0 + _rng.nextDouble() * 4.2,
+        0.34 + _rng.nextDouble() * 0.42,
         color,
       ));
     }
@@ -916,8 +1153,11 @@ class GameEngine extends ChangeNotifier {
       }
     }
 
+    _tickCount++;
+
     // Respawn bots ONLY during the live lobby demo
     var aliveBots = entities.where((e) => !e.isPlayer && e.alive).length;
+    final demoTargetBots = math.min(currentRivalCount, 10);
     for (var i = entities.length - 1; i >= 0; i--) {
       final e = entities[i];
       if (!e.alive) {
@@ -925,7 +1165,7 @@ class GameEngine extends ChangeNotifier {
         if (e.respawnTimer <= 0) {
           entities.removeAt(i);
           if (phase == MatchPhase.lobby) {
-            if (!e.isPlayer && aliveBots < currentRivalCount) {
+            if (!e.isPlayer && aliveBots < demoTargetBots) {
               _spawnEntity(
                 isPlayer: false,
                 name: _botNames[_rng.nextInt(_botNames.length)],
@@ -933,7 +1173,7 @@ class GameEngine extends ChangeNotifier {
                 skinId: _botSkins[_rng.nextInt(_botSkins.length)],
                 patternId: 'gloss',
                 trailId: 'ribbon',
-                forcedPos: _findCountrySpawn(minDist: 180),
+                forcedPos: _findCountrySpawn(minDist: 160),
               );
               aliveBots++;
             } else if (e.isPlayer) {
@@ -952,14 +1192,79 @@ class GameEngine extends ChangeNotifier {
       }
     }
 
-    // Move entities with outer-boundary glide & moderate speed bonus!
-    for (final ent in entities) {
+    // Move entities with natural accel/decel, boost anticipation->burst->recovery,
+    // and continuous Paper.io 2-style outer-boundary gliding rail!
+    for (var ei = 0; ei < entities.length; ei++) {
+      final ent = entities[ei];
       if (!ent.alive) continue;
       if (ent.comboTimer > 0) {
         ent.comboTimer -= dt;
         if (ent.comboTimer <= 0) ent.combo = 1;
       }
       if (ent.squash > 0) ent.squash = math.max(0, ent.squash - dt * 5.0);
+      if (ent.shieldTimer > 0) ent.shieldTimer = math.max(0, ent.shieldTimer - dt);
+
+      // Energy regen + boost cooldown
+      if (ent.boostCooldown > 0) ent.boostCooldown = math.max(0, ent.boostCooldown - dt);
+      if (ent.boostPhase == BoostPhase.ready) {
+        ent.energy = math.min(100.0, ent.energy + boostEnergyRegen * dt);
+      }
+
+      // Advance boost state machine (anticipation -> burst -> recovery -> ready)
+      var boostSpeedMul = 1.0;
+      var targetScaleX = 1.0;
+      var targetScaleY = 1.0;
+      var targetIntensity = 0.0;
+      switch (ent.boostPhase) {
+        case BoostPhase.ready:
+          ent.dashing = false;
+          break;
+        case BoostPhase.anticipation:
+          ent.boostTimer -= dt;
+          boostSpeedMul = 0.86; // Brief coil before surge!
+          targetScaleX = 0.84;
+          targetScaleY = 1.18;
+          targetIntensity = 0.25;
+          if (ent.boostTimer <= 0) {
+            ent.boostPhase = BoostPhase.burst;
+            ent.boostTimer = boostBurstDur;
+            if (ent.isPlayer && afterimages.length < maxAfterimages) {
+              _spawnBurst(ent.pos - Offset(math.cos(ent.angle) * 14, math.sin(ent.angle) * 14), ent.color.light, 5, 110);
+            }
+          }
+          break;
+        case BoostPhase.burst:
+          ent.boostTimer -= dt;
+          final burstFrac = (ent.boostTimer / boostBurstDur).clamp(0.0, 1.0);
+          boostSpeedMul = 1.0 + (boostBurstSpeedMul - 1.0) * (0.4 + 0.6 * math.sin(burstFrac * math.pi * 0.5));
+          targetScaleX = 1.24; // Stretched forward running lunge!
+          targetScaleY = 0.85;
+          targetIntensity = 0.55 + 0.45 * burstFrac;
+          if (afterimages.length < maxAfterimages && (_tickCount % 2 == 0 || ent.isPlayer)) {
+            afterimages.add(Afterimage(ent.pos, ent.angle, ent.color.light));
+          }
+          if (ent.boostTimer <= 0) {
+            ent.boostPhase = BoostPhase.recovery;
+            ent.boostTimer = boostRecoveryDur;
+          }
+          break;
+        case BoostPhase.recovery:
+          ent.boostTimer -= dt;
+          final recFrac = (ent.boostTimer / boostRecoveryDur).clamp(0.0, 1.0);
+          boostSpeedMul = 1.0 + 0.14 * recFrac;
+          targetScaleX = 1.0 + 0.08 * recFrac;
+          targetScaleY = 1.0 - 0.05 * recFrac;
+          targetIntensity = 0.25 * recFrac;
+          if (ent.boostTimer <= 0) {
+            ent.boostPhase = BoostPhase.ready;
+            ent.dashing = false;
+          }
+          break;
+      }
+      final springRate = (dt * 16.0).clamp(0.0, 1.0);
+      ent.boostScaleX += (targetScaleX - ent.boostScaleX) * springRate;
+      ent.boostScaleY += (targetScaleY - ent.boostScaleY) * springRate;
+      ent.boostIntensity += (targetIntensity - ent.boostIntensity) * (dt * 12.0).clamp(0.0, 1.0);
 
       ent.blinkTimer -= dt;
       if (ent.blinkTimer <= 0) {
@@ -971,32 +1276,123 @@ class GameEngine extends ChangeNotifier {
       if (ent.isPlayer && phase == MatchPhase.playing) {
         if (steerAngle != null) desired = steerAngle!;
       } else {
-        desired = _updateAI(ent, dt);
-      }
-
-      final maxTurn = 6.6 * dt;
-      final diff = _normAngle(desired - ent.angle);
-      ent.angle += diff.clamp(-maxTurn, maxTurn);
-
-      ent.onBoundaryGlide = _isNearCoastline(ent.pos);
-      var spd = ent.baseSpeed * (ent.onBoundaryGlide ? boundaryGlideSpeedMul : 1.0);
-
-      final nextX = (ent.pos.dx + math.cos(ent.angle) * spd * dt).clamp(24.0, worldW - 24.0);
-      final nextY = (ent.pos.dy + math.sin(ent.angle) * spd * dt).clamp(24.0, worldH - 24.0);
-      if (playableMask[_cellY(nextY) * cols + _cellX(nextX)] == 1) {
-        ent.pos = Offset(nextX, nextY);
-      } else {
-        // Smooth tangential coastline glide along X or Y axis
-        if (playableMask[_cellY(ent.pos.dy) * cols + _cellX(nextX)] == 1) {
-          ent.pos = Offset(nextX, ent.pos.dy);
-          ent.onBoundaryGlide = true;
-        } else if (playableMask[_cellY(nextY) * cols + _cellX(ent.pos.dx)] == 1) {
-          ent.pos = Offset(ent.pos.dx, nextY);
-          ent.onBoundaryGlide = true;
+        // Stagger AI steering updates in high-bot-count arenas (30-40 bots) for 60 FPS!
+        if (entities.length <= 20 || ((_tickCount + ei) % 2 == 0)) {
+          desired = _updateAI(ent, dt);
         } else {
-          ent.angle = math.atan2(worldH / 2 - ent.pos.dy, worldW / 2 - ent.pos.dx);
+          desired = ent.aiTargetAngle;
         }
       }
+
+      // Continuous Paper.io 2-style outer-boundary gliding rail (ONLY on activeArenaCurves!)
+      final desiredVec = Offset(math.cos(desired), math.sin(desired));
+      final qHit = _queryNearestArenaCurve(ent.pos, preferIndex: ent.glideCurveIndex);
+      var targetGlide = false;
+      var moveAngle = ent.angle;
+      var turnDelta = 0.0;
+
+      if (qHit != null) {
+        final q = qHit.query;
+        ent.glideCurveIndex = qHit.curveIndex;
+        final effDist = q.signedDistance - boundaryClearance;
+        final inwardDot = desiredVec.dx * q.inwardNormal.dx + desiredVec.dy * q.inwardNormal.dy;
+
+        final nearCoast = effDist <= boundaryGlideBand;
+        final steeringDecisivelyIn = inwardDot > 0.35;
+        final pushingOrSkimming = inwardDot < 0.22 || (effDist <= 4.0 && !steeringDecisivelyIn);
+
+        if (nearCoast && !steeringDecisivelyIn && pushingOrSkimming) {
+          targetGlide = true;
+          final rawTanDot = desiredVec.dx * q.tangent.dx + desiredVec.dy * q.tangent.dy;
+
+          if (ent.glideDirSign == 0.0) {
+            final curTanDot = math.cos(ent.angle) * q.tangent.dx + math.sin(ent.angle) * q.tangent.dy;
+            if (rawTanDot.abs() > 0.14) {
+              ent.glideDirSign = rawTanDot >= 0 ? 1.0 : -1.0;
+            } else {
+              ent.glideDirSign = curTanDot >= 0 ? 1.0 : -1.0;
+            }
+          } else if (rawTanDot.abs() > 0.56 && (rawTanDot * ent.glideDirSign) < 0) {
+            ent.glideDirSign = rawTanDot >= 0 ? 1.0 : -1.0;
+          }
+
+          final tanVec = q.tangent * ent.glideDirSign;
+          final tanAngle = math.atan2(tanVec.dy, tanVec.dx);
+          ent.glideTangent = tanVec;
+          ent.glideNormal = q.inwardNormal;
+
+          final prox = 1.0 - (effDist.clamp(0.0, boundaryGlideBand) / boundaryGlideBand);
+          final glideInfluence = (prox * prox * (3.0 - 2.0 * prox)).clamp(0.28, 1.0);
+          final blendTargetAngle = _normAngle(desired + _normAngle(tanAngle - desired) * glideInfluence);
+
+          final maxTurn = (7.2 + 4.4 * prox) * dt;
+          final diff = _normAngle(blendTargetAngle - ent.angle);
+          turnDelta = diff.clamp(-maxTurn, maxTurn);
+          moveAngle = ent.angle + turnDelta;
+        } else {
+          ent.glideDirSign = 0.0;
+          final maxTurn = (steeringDecisivelyIn && nearCoast ? 8.8 : 7.0) * dt;
+          final diff = _normAngle(desired - ent.angle);
+          turnDelta = diff.clamp(-maxTurn, maxTurn);
+          moveAngle = ent.angle + turnDelta;
+        }
+      } else {
+        ent.glideDirSign = 0.0;
+        final maxTurn = 7.0 * dt;
+        final diff = _normAngle(desired - ent.angle);
+        turnDelta = diff.clamp(-maxTurn, maxTurn);
+        moveAngle = ent.angle + turnDelta;
+      }
+
+      ent.angle = moveAngle;
+      // Smooth turning lean + velocity-synced running bob phase
+      final targetLean = (turnDelta / (dt * 7.0)).clamp(-1.0, 1.0);
+      ent.turnLean += (targetLean - ent.turnLean) * (dt * 10.0).clamp(0.0, 1.0);
+
+      // Smooth outer-boundary glide bonus ramp (1.0 -> 1.18x)
+      final targetBlend = targetGlide ? 1.0 : 0.0;
+      ent.glideBlend += (targetBlend - ent.glideBlend) * (dt * (targetGlide ? 5.2 : 3.8)).clamp(0.0, 1.0);
+      if (ent.glideBlend < 0.01 && !targetGlide) ent.glideBlend = 0.0;
+      ent.onBoundaryGlide = ent.glideBlend > 0.22;
+
+      final glideMul = 1.0 + (boundaryGlideSpeedMul - 1.0) * ent.glideBlend;
+      final targetSpeed = ent.baseSpeed * glideMul * boostSpeedMul;
+      // Natural acceleration / deceleration smoothing
+      final accelRate = targetSpeed > ent.currentSpeed ? 9.5 : 6.8;
+      ent.currentSpeed += (targetSpeed - ent.currentSpeed) * (dt * accelRate).clamp(0.0, 1.0);
+      ent.currentSpeedMul = ent.currentSpeed / math.max(1.0, ent.baseSpeed);
+      ent.runPhase += (ent.currentSpeed / 30.0) * dt;
+
+      var nextPos = Offset(
+        (ent.pos.dx + math.cos(ent.angle) * ent.currentSpeed * dt).clamp(16.0, worldW - 16.0),
+        (ent.pos.dy + math.sin(ent.angle) * ent.currentSpeed * dt).clamp(16.0, worldH - 16.0),
+      );
+
+      // Unified spline containment clamp (zero bouncing/snapping!)
+      if (activeArenaCurves.isNotEmpty) {
+        final idx = (ent.glideCurveIndex >= 0 && ent.glideCurveIndex < activeArenaCurves.length)
+            ? ent.glideCurveIndex
+            : 0;
+        final qAfter = activeArenaCurves[idx].query(nextPos);
+        if (qAfter.signedDistance < boundaryClearance) {
+          nextPos = qAfter.closestPoint + qAfter.inwardNormal * boundaryClearance;
+          if (targetGlide) {
+            if (ent.glideDirSign == 0.0) {
+              final curDot = math.cos(ent.angle) * qAfter.tangent.dx + math.sin(ent.angle) * qAfter.tangent.dy;
+              ent.glideDirSign = curDot >= 0 ? 1.0 : -1.0;
+            }
+            final tVec = qAfter.tangent * ent.glideDirSign;
+            final tAng = math.atan2(tVec.dy, tVec.dx);
+            ent.angle += _normAngle(tAng - ent.angle) * (dt * 12.0).clamp(0.0, 1.0);
+            ent.glideTangent = tVec;
+            ent.glideNormal = qAfter.inwardNormal;
+            if (ent.glideBlend > 0.45 && afterimages.length < maxAfterimages && _rng.nextDouble() < 0.30) {
+              afterimages.add(Afterimage(ent.pos, ent.angle, ent.color.light));
+            }
+          }
+        }
+      }
+      ent.pos = nextPos;
 
       final inOwn = grid[_cellY(ent.pos.dy) * cols + _cellX(ent.pos.dx)] == ent.id;
       if (inOwn) {
@@ -1004,7 +1400,7 @@ class GameEngine extends ChangeNotifier {
         ent.outsideTime = 0;
       } else {
         ent.outsideTime += dt;
-        if (ent.trail.isEmpty || (ent.pos - ent.trail.last).distance >= 12) {
+        if (ent.trail.isEmpty || (ent.pos - ent.trail.last).distance >= 11) {
           ent.trail.add(ent.pos);
         }
       }
@@ -1021,34 +1417,32 @@ class GameEngine extends ChangeNotifier {
     }
     dangerLevel += (targetDanger - dangerLevel) * (dt * 7).clamp(0, 1);
 
-    // Trail cuts
+    // Trail cuts (independent calibrated collision radius, unaffected by larger visual scale!)
+    final r2 = trailCutRadius * trailCutRadius;
     for (var i = 0; i < entities.length; i++) {
       final atk = entities[i];
       if (!atk.alive) continue;
       for (var j = 0; j < entities.length; j++) {
         final vic = entities[j];
-        if (!vic.alive || vic.id == atk.id) continue;
-        if (vic.trail.length >= 2) {
-          var cut = false;
-          const r2 = 15.0 * 15.0;
-          for (var k = 0; k < vic.trail.length - 1; k++) {
-            if (_distSegSq(atk.pos, vic.trail[k], vic.trail[k + 1]) <= r2) {
-              cut = true;
-              break;
-            }
-          }
-          if (!cut && (atk.pos - vic.pos).distance > 22 && _distSegSq(atk.pos, vic.trail.last, vic.pos) <= r2) {
+        if (!vic.alive || vic.id == atk.id || vic.trail.length < 2 || vic.shieldTimer > 0) continue;
+        var cut = false;
+        for (var k = 0; k < vic.trail.length - 1; k++) {
+          if (_distSegSq(atk.pos, vic.trail[k], vic.trail[k + 1]) <= r2) {
             cut = true;
+            break;
           }
-          if (cut) {
-            _eliminate(vic, atk, 'cut');
-            continue;
-          }
+        }
+        if (!cut && (atk.pos - vic.pos).distance > (collisionRadius + 10) && _distSegSq(atk.pos, vic.trail.last, vic.pos) <= r2) {
+          cut = true;
+        }
+        if (cut) {
+          _eliminate(vic, atk, 'cut');
+          continue;
         }
       }
     }
 
-    // Live track peak & check 95% full-country sweep victory
+    // Live track peak & check 98% full-country sweep victory
     if (phase == MatchPhase.playing && player != null && player!.alive) {
       final p = _pctOf(player!);
       if (p > runPeakPct) runPeakPct = p;
@@ -1060,7 +1454,15 @@ class GameEngine extends ChangeNotifier {
       }
     }
 
-    // Decay FX
+    // Decay bounded FX pools
+    for (var i = captureAnims.length - 1; i >= 0; i--) {
+      captureAnims[i].elapsed += dt;
+      if (captureAnims[i].isDone) captureAnims.removeAt(i);
+    }
+    for (var i = afterimages.length - 1; i >= 0; i--) {
+      afterimages[i].life -= dt;
+      if (afterimages[i].life <= 0) afterimages.removeAt(i);
+    }
     for (var i = particles.length - 1; i >= 0; i--) {
       final p = particles[i];
       p.pos += p.vel * dt;
@@ -1091,16 +1493,28 @@ class GameEngine extends ChangeNotifier {
 
     _rebuildDirtyPaths();
 
+    // Camera framing with smooth velocity look-ahead & crisp character prominence
     final focus = (player != null && player!.alive) ? player : entities.where((e) => e.alive).firstOrNull;
     if (focus != null) {
-      camPos = Offset.lerp(camPos, focus.pos, (dt * 6.5).clamp(0, 1))!;
+      final targetLookAhead = phase == MatchPhase.playing
+          ? Offset(math.cos(focus.angle), math.sin(focus.angle)) * (focus.currentSpeed * 0.22).clamp(0.0, 62.0)
+          : Offset.zero;
+      _camLookAhead = Offset.lerp(_camLookAhead, targetLookAhead, (dt * 4.5).clamp(0, 1))!;
+      final targetCam = Offset(
+        (focus.pos.dx + _camLookAhead.dx).clamp(180.0, worldW - 180.0),
+        (focus.pos.dy + _camLookAhead.dy).clamp(140.0, worldH - 140.0),
+      );
+      camPos = Offset.lerp(camPos, targetCam, (dt * 7.2).clamp(0, 1))!;
       final pct = _pctOf(focus) / 100.0;
-      final tZoom = phase == MatchPhase.lobby ? 0.54 : (0.94 - pct * 0.72).clamp(0.56, 0.96);
-      camZoom += (tZoom - camZoom) * (dt * 3.0).clamp(0, 1);
+      final boostZoomPull = focus.boostIntensity * 0.04;
+      final tZoom = phase == MatchPhase.lobby
+          ? 0.56
+          : ((0.98 - pct * 0.56 - boostZoomPull).clamp(0.62, 1.00));
+      camZoom += (tZoom - camZoom) * (dt * 3.2).clamp(0, 1);
     }
 
     _uiEmitTimer += dt;
-    if (_uiEmitTimer >= 0.09) {
+    if (_uiEmitTimer >= 0.08) {
       _uiEmitTimer = 0;
       if (phase == MatchPhase.playing) notifyListeners();
     }
@@ -1109,12 +1523,22 @@ class GameEngine extends ChangeNotifier {
   double _updateAI(EmpireEntity ent, double dt) {
     final inOwn = grid[_cellY(ent.pos.dy) * cols + _cellX(ent.pos.dx)] == ent.id;
     ent.aiTimer -= dt;
-    final probeX = (ent.pos.dx + math.cos(ent.angle) * 75).clamp(0.0, worldW - 1.0);
-    final probeY = (ent.pos.dy + math.sin(ent.angle) * 75).clamp(0.0, worldH - 1.0);
-    final nearCoast = playableMask[_cellY(probeY) * cols + _cellX(probeX)] == 0;
-    const margin = 120.0;
+    final probePos = Offset(
+      (ent.pos.dx + math.cos(ent.angle) * 78).clamp(0.0, worldW - 1.0),
+      (ent.pos.dy + math.sin(ent.angle) * 78).clamp(0.0, worldH - 1.0),
+    );
+    final nearCoast = activeArenaCurves.isNotEmpty
+        ? !isInsideOuterBoundary(probePos)
+        : playableMask[_cellY(probePos.dy) * cols + _cellX(probePos.dx)] == 0;
+    const margin = 100.0;
     if (nearCoast || ent.pos.dx < margin || ent.pos.dx > worldW - margin || ent.pos.dy < margin || ent.pos.dy > worldH - margin) {
-      ent.aiTargetAngle = math.atan2(worldH / 2 - ent.pos.dy, worldW / 2 - ent.pos.dx);
+      final hit = _queryNearestArenaCurve(ent.pos, preferIndex: ent.glideCurveIndex);
+      if (hit != null) {
+        final steer = hit.query.inwardNormal * 0.85 + hit.query.tangent * (ent.aiLoopDir * 0.45);
+        ent.aiTargetAngle = math.atan2(steer.dy, steer.dx);
+      } else {
+        ent.aiTargetAngle = math.atan2(worldH / 2 - ent.pos.dy, worldW / 2 - ent.pos.dx);
+      }
       return ent.aiTargetAngle;
     }
 

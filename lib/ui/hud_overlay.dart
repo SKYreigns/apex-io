@@ -24,12 +24,16 @@ class HudOverlay extends StatelessWidget {
     final p = engine.player;
     final pct = p != null ? (engine.cellCounts[p.id] / (engine.playableCells > 0 ? engine.playableCells : 1) * 100) : 0.0;
     final lb = engine.getLeaderboard();
+    final rank = engine.getPlayerRank();
     final mins = (engine.modeTimeLeft ~/ 60).toString().padLeft(2, '0');
     final secs = (engine.modeTimeLeft.toInt() % 60).toString().padLeft(2, '0');
+    final energyFrac = p != null ? (p.energy / 100.0).clamp(0.0, 1.0) : 0.0;
+    final canBoost = p?.canBoost ?? false;
+    final isBoosting = p?.isBoosting ?? false;
 
     return Stack(
       children: [
-        // Subtle idle virtual joystick hint bottom-left when not dragging
+        // Idle virtual joystick hint bottom-left
         if (joyOrigin == null)
           Positioned(
             left: 24,
@@ -39,16 +43,16 @@ class HudOverlay extends StatelessWidget {
                 width: 88,
                 height: 88,
                 decoration: BoxDecoration(
-                  color: ApexColors.cream.withValues(alpha: 0.38),
+                  color: ApexColors.cream.withValues(alpha: 0.36),
                   shape: BoxShape.circle,
-                  border: Border.all(color: ApexColors.cream.withValues(alpha: 0.78), width: 3),
+                  border: Border.all(color: ApexColors.cream.withValues(alpha: 0.80), width: 3),
                 ),
                 child: Center(
                   child: Container(
                     width: 34,
                     height: 34,
                     decoration: BoxDecoration(
-                      color: ApexColors.skyBlue.withValues(alpha: 0.65),
+                      color: ApexColors.skyBlue.withValues(alpha: 0.70),
                       shape: BoxShape.circle,
                       border: Border.all(color: ApexColors.cream, width: 2.5),
                     ),
@@ -58,7 +62,7 @@ class HudOverlay extends StatelessWidget {
             ),
           ),
 
-        // Dynamic active virtual joystick indicator
+        // Dynamic active virtual joystick
         if (joyOrigin != null && joyKnob != null)
           Positioned(
             left: joyOrigin!.dx - 46,
@@ -90,6 +94,81 @@ class HudOverlay extends StatelessWidget {
             ),
           ),
 
+        // BOTTOM-RIGHT: Dedicated tactile Boost control with radial energy gauge
+        Positioned(
+          right: 22,
+          bottom: 20,
+          child: GestureDetector(
+            onTap: engine.triggerBoost,
+            child: AnimatedScale(
+              duration: const Duration(milliseconds: 90),
+              scale: isBoosting ? 1.12 : (canBoost ? 1.0 : 0.94),
+              child: SizedBox(
+                width: 78,
+                height: 78,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox(
+                      width: 78,
+                      height: 78,
+                      child: CustomPaint(
+                        painter: RadialCooldownPainter(
+                          progress: 1.0 - energyFrac,
+                          color: isBoosting ? ApexColors.gold : ApexColors.mint,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 66,
+                      height: 66,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isBoosting
+                              ? const [Color(0xFFFFE169), ApexColors.gold]
+                              : (canBoost
+                                  ? const [Color(0xFF5AF2B4), ApexColors.mint]
+                                  : [ApexColors.creamDeep, const Color(0xFFBBA88D)]),
+                        ),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: ApexColors.navy, width: 3.0),
+                        boxShadow: [
+                          BoxShadow(
+                            color: isBoosting ? ApexColors.goldDeep : (canBoost ? ApexColors.mintDeep : const Color(0xFF8C7C65)),
+                            offset: const Offset(0, 4),
+                            blurRadius: 0,
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 28,
+                            color: isBoosting || !canBoost ? ApexColors.navy : Colors.white,
+                          ),
+                          Text(
+                            'BOOST',
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w900,
+                              color: isBoosting || !canBoost ? ApexColors.navy : Colors.white,
+                              height: 0.9,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -103,7 +182,7 @@ class HudOverlay extends StatelessWidget {
                       width: 162,
                       padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
                       decoration: BoxDecoration(
-                        color: ApexColors.navy.withValues(alpha: 0.84),
+                        color: ApexColors.navy.withValues(alpha: 0.86),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: ApexColors.navy, width: 2),
                       ),
@@ -111,9 +190,18 @@ class HudOverlay extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
-                            'APEX.io',
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white70, letterSpacing: 0.6),
+                          Row(
+                            children: [
+                              const Text(
+                                'APEX.io',
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white70, letterSpacing: 0.6),
+                              ),
+                              const Spacer(),
+                              Text(
+                                '#$rank/${lb.length}',
+                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.gold),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 4),
                           ...lb.take(4).toList().asMap().entries.map((entry) {
@@ -129,10 +217,7 @@ class HudOverlay extends StatelessWidget {
                               ),
                               child: Row(
                                 children: [
-                                  Text(
-                                    '${i + 1}.',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white),
-                                  ),
+                                  Text('${i + 1}.', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white)),
                                   const SizedBox(width: 5),
                                   Container(
                                     width: 8,
@@ -148,10 +233,7 @@ class HudOverlay extends StatelessWidget {
                                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white),
                                     ),
                                   ),
-                                  Text(
-                                    '$ep%',
-                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white),
-                                  ),
+                                  Text('$ep%', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white)),
                                 ],
                               ),
                             );
@@ -160,7 +242,7 @@ class HudOverlay extends StatelessWidget {
                       ),
                     ),
 
-                    // TOP-CENTER: Country name + Territory % + Rivals Left
+                    // TOP-CENTER: Country name + Territory % + Status pills
                     Expanded(
                       child: Center(
                         child: Column(
@@ -169,36 +251,39 @@ class HudOverlay extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
                               decoration: BoxDecoration(
-                                color: ApexColors.skyBlue,
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [Color(0xFF52B4FF), ApexColors.skyBlue],
+                                ),
                                 borderRadius: BorderRadius.circular(22),
                                 border: Border.all(color: ApexColors.navy, width: 2.8),
                                 boxShadow: const [BoxShadow(color: ApexColors.navy, offset: Offset(0, 3.5), blurRadius: 0)],
                               ),
                               child: Text(
                                 '${engine.activeCountryName.toUpperCase()}  •  ${pct.toStringAsFixed(1)}%',
-                                style: const TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: Colors.white,
-                                  height: 1.05,
-                                ),
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white, height: 1.05),
                               ),
                             ),
                             const SizedBox(height: 3),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (p != null && p.onBoundaryGlide) ...[
+                                if (p != null && p.glideBlend > 0.18) ...[
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: ApexColors.mint,
+                                      gradient: const LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [Color(0xFF5AF2B4), ApexColors.mint],
+                                      ),
                                       borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: ApexColors.navy, width: 1.6),
+                                      border: Border.all(color: ApexColors.navy, width: 1.8),
                                     ),
-                                    child: const Text(
-                                      'GLIDE +',
-                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
+                                    child: Text(
+                                      'GLIDE +${((p.currentSpeedMul - 1.0) * 100).round().clamp(1, 56)}%',
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: ApexColors.navy),
                                     ),
                                   ),
                                   const SizedBox(width: 5),

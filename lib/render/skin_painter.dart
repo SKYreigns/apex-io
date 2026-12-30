@@ -5,9 +5,9 @@ import '../ui/theme.dart';
 
 const Color _ink = ApexColors.navy;
 
-/// Draws crisp, non-chibi 2D illustrated character sprites with deep-navy
-/// ink outlines, subtle two-tone cel shading, and team-color accents for all
-/// 25 APEX.io Phase 1 characters.
+/// Draws cohesive 2.5D sculpted collectible character figurines with grounded
+/// ambient shadows, extruded underside depth, directional top-left sunlight
+/// shading, rim gloss highlights, and crisp deep-navy outlines for all 25 heroes.
 void drawSkinPuck(
   Canvas canvas,
   String skinId,
@@ -16,17 +16,25 @@ void drawSkinPuck(
   double time = 0,
   double squash = 0,
   bool blink = false,
+  double scaleX = 1.0,
+  double scaleY = 1.0,
 }) {
   canvas.save();
-  final sx = 1.0 + squash * 0.10;
-  final sy = 1.0 - squash * 0.08;
+  final sx = (1.0 + squash * 0.10) * scaleX;
+  final sy = (1.0 - squash * 0.08) * scaleY;
   final s = radius / 18.0;
   canvas.scale(s * sx, s * sy);
 
-  // Grounded elliptical contact shadow
+  // Dual grounded 2.5D contact shadow (soft wide ambient + crisp core)
   canvas.drawOval(
-    const Rect.fromLTWH(-16, 10, 32, 10),
-    Paint()..color = const Color(0x361F2436),
+    const Rect.fromLTWH(-18.5, 9.5, 37, 13.5),
+    Paint()
+      ..color = const Color(0x281F2436)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8),
+  );
+  canvas.drawOval(
+    const Rect.fromLTWH(-14.5, 11.5, 29, 8.5),
+    Paint()..color = const Color(0x421F2436),
   );
 
   final stroke = Paint()
@@ -36,90 +44,76 @@ void drawSkinPuck(
     ..strokeCap = StrokeCap.round
     ..color = _ink;
 
-  switch (skinId) {
-    // ===== ANIMALS (7) =====
-    case 'fox':
-      _drawFox(canvas, col, stroke, time, blink);
-      break;
-    case 'wolf':
-      _drawWolf(canvas, col, stroke, time, blink);
-      break;
-    case 'tiger':
-      _drawTiger(canvas, col, stroke, time, blink);
-      break;
-    case 'panda':
-      _drawPanda(canvas, col, stroke, time, blink);
-      break;
-    case 'raccoon':
-      _drawRaccoon(canvas, col, stroke, blink);
-      break;
-    case 'rabbit':
-      _drawRabbit(canvas, col, stroke, blink);
-      break;
-    case 'penguin':
-      _drawPenguin(canvas, col, stroke, blink);
-      break;
-    // ===== OBJECTS (5) =====
-    case 'hammer':
-      _drawHammer(canvas, col, stroke);
-      break;
-    case 'sword':
-      _drawSword(canvas, col, stroke);
-      break;
-    case 'shield':
-      _drawShield(canvas, col, stroke);
-      break;
-    case 'rocket':
-      _drawRocket(canvas, col, stroke, time);
-      break;
-    case 'chest':
-      _drawChest(canvas, col, stroke);
-      break;
-    // ===== FANTASY (5) =====
-    case 'dragon':
-      _drawDragon(canvas, col, stroke, time, blink);
-      break;
-    case 'ghost':
-      _drawGhost(canvas, col, stroke, time, blink);
-      break;
-    case 'wizard':
-      _drawWizard(canvas, col, stroke, blink);
-      break;
-    case 'knight':
-      _drawKnight(canvas, col, stroke);
-      break;
-    case 'monster':
-      _drawMonster(canvas, col, stroke, blink);
-      break;
-    // ===== FOOD (4) =====
-    case 'strawberry':
-      _drawStrawberry(canvas, stroke, blink);
-      break;
-    case 'burger':
-      _drawBurger(canvas, stroke, blink);
-      break;
-    case 'avocado':
-      _drawAvocado(canvas, stroke, blink);
-      break;
-    case 'pizza':
-      _drawPizza(canvas, stroke, blink);
-      break;
-    // ===== NATURE (4) =====
-    case 'cactus':
-      _drawCactus(canvas, stroke, blink);
-      break;
-    case 'mushroom':
-      _drawMushroom(canvas, stroke, blink);
-      break;
-    case 'tree':
-      _drawTree(canvas, stroke);
-      break;
-    case 'flower':
-      _drawFlower(canvas, stroke, blink);
-      break;
-    default:
-      _drawFox(canvas, col, stroke, time, blink);
+  void drawBody() {
+    switch (skinId) {
+      case 'fox': _drawFox(canvas, col, stroke, time, blink); break;
+      case 'wolf': _drawWolf(canvas, col, stroke, time, blink); break;
+      case 'tiger': _drawTiger(canvas, col, stroke, time, blink); break;
+      case 'panda': _drawPanda(canvas, col, stroke, time, blink); break;
+      case 'raccoon': _drawRaccoon(canvas, col, stroke, blink); break;
+      case 'rabbit': _drawRabbit(canvas, col, stroke, blink); break;
+      case 'penguin': _drawPenguin(canvas, col, stroke, blink); break;
+      case 'hammer': _drawHammer(canvas, col, stroke); break;
+      case 'sword': _drawSword(canvas, col, stroke); break;
+      case 'shield': _drawShield(canvas, col, stroke); break;
+      case 'rocket': _drawRocket(canvas, col, stroke, time); break;
+      case 'chest': _drawChest(canvas, col, stroke); break;
+      case 'dragon': _drawDragon(canvas, col, stroke, time, blink); break;
+      case 'ghost': _drawGhost(canvas, col, stroke, time, blink); break;
+      case 'wizard': _drawWizard(canvas, col, stroke, blink); break;
+      case 'knight': _drawKnight(canvas, col, stroke); break;
+      case 'monster': _drawMonster(canvas, col, stroke, blink); break;
+      case 'strawberry': _drawStrawberry(canvas, stroke, blink); break;
+      case 'burger': _drawBurger(canvas, stroke, blink); break;
+      case 'avocado': _drawAvocado(canvas, stroke, blink); break;
+      case 'pizza': _drawPizza(canvas, stroke, blink); break;
+      case 'cactus': _drawCactus(canvas, stroke, blink); break;
+      case 'mushroom': _drawMushroom(canvas, stroke, blink); break;
+      case 'tree': _drawTree(canvas, stroke); break;
+      case 'flower': _drawFlower(canvas, stroke, blink); break;
+      default: _drawFox(canvas, col, stroke, time, blink);
+    }
   }
+
+  // Pass 1: 2.5D extruded underside thickness bevel
+  const layerBounds = Rect.fromLTWH(-28, -28, 56, 56);
+  canvas.save();
+  canvas.translate(0.6, 2.8);
+  canvas.saveLayer(
+    layerBounds,
+    Paint()..colorFilter = ColorFilter.mode(Color.lerp(col.deep, _ink, 0.55)!, BlendMode.srcIn),
+  );
+  drawBody();
+  canvas.restore();
+  canvas.restore();
+
+  // Pass 2: Main character + 2.5D directional sunlight & glossy rim highlight
+  canvas.saveLayer(layerBounds, Paint());
+  drawBody();
+  canvas.drawRect(
+    layerBounds,
+    Paint()
+      ..blendMode = BlendMode.srcATop
+      ..shader = const RadialGradient(
+        center: Alignment(-0.38, -0.46),
+        radius: 1.05,
+        colors: [Color(0x42FFFFFF), Color(0x00FFFFFF), Color(0x361B2340)],
+        stops: [0.0, 0.52, 1.0],
+      ).createShader(const Rect.fromLTWH(-22, -22, 44, 42)),
+  );
+  canvas.drawArc(
+    const Rect.fromLTWH(-12, -13, 24, 20),
+    -math.pi * 0.92,
+    math.pi * 0.55,
+    false,
+    Paint()
+      ..blendMode = BlendMode.srcATop
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.2
+      ..color = const Color(0x46FFFFFF),
+  );
+  canvas.restore();
 
   canvas.restore();
 }

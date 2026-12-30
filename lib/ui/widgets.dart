@@ -58,9 +58,11 @@ class _JuiceButtonState extends State<JuiceButton> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color.lerp(widget.color, Colors.white, enabled ? 0.14 : 0.0)!,
+              Color.lerp(widget.color, Colors.white, enabled ? 0.24 : 0.0)!,
               widget.color,
+              Color.lerp(widget.color, widget.shadowColor, 0.22)!,
             ],
+            stops: const [0.0, 0.45, 1.0],
           ),
           borderRadius: BorderRadius.circular(widget.radius),
           border: Border.all(
@@ -74,24 +76,57 @@ class _JuiceButtonState extends State<JuiceButton> {
               blurRadius: 0,
             ),
             const BoxShadow(
-              color: Color(0x261F2436),
+              color: Color(0x2E1F2436),
               offset: Offset(0, 8),
-              blurRadius: 10,
+              blurRadius: 12,
             ),
           ],
         ),
-        padding: widget.padding,
-        alignment: Alignment.center,
-        child: DefaultTextStyle.merge(
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
-          child: widget.child,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular((widget.radius - widget.borderWidth).clamp(2.0, 40.0)),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Positioned(
+                top: 0,
+                left: 6,
+                right: 6,
+                child: IgnorePointer(
+                  child: Container(
+                    height: (widget.height * 0.26).clamp(4.0, 14.0),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(widget.radius * 0.65),
+                        bottom: const Radius.circular(20),
+                      ),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.white.withValues(alpha: enabled ? 0.34 : 0.12),
+                          Colors.white.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: widget.padding,
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
+                  child: widget.child,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Warm cream rounded pill badge with crisp deep-navy border.
+/// Warm cream rounded pill badge with crisp deep-navy border and subtle 2.5D bevel.
 class FrostedPill extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -115,11 +150,19 @@ class FrostedPill extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: backgroundColor,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(backgroundColor, Colors.white, 0.45)!,
+            backgroundColor,
+          ],
+        ),
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: borderColor ?? ApexColors.navy, width: borderWidth),
         boxShadow: const [
-          BoxShadow(color: Color(0x331F2436), offset: Offset(0, 3.5), blurRadius: 0),
+          BoxShadow(color: Color(0x381F2436), offset: Offset(0, 3.8), blurRadius: 0),
+          BoxShadow(color: Color(0x181F2436), offset: Offset(0, 7), blurRadius: 9),
         ],
       ),
       child: child,

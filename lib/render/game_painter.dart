@@ -96,71 +96,97 @@ class GamePainter extends CustomPainter {
 
     _drawCompassRose(canvas, Offset(world.width * 0.12, world.height * 0.80), 48, t);
 
-    // 3. The Active Country Landmass (Natural Earth 50m authoritative geometry!)
-    final countryPath = _getCountryPath();
+    // Compute visible world rect for frustum culling (keeps 40-bot arenas at 60 FPS!)
+    final halfW = (size.width * 0.5) / scale + 110.0;
+    final halfH = (size.height * 0.5) / scale + 110.0;
+    final visibleWorld = Rect.fromCenter(center: engine.camPos, width: halfW * 2, height: halfH * 2);
 
-    // Shallow turquoise coastal halo
+    // 3. The Active Country Landmass (unified Taubin + Catmull-Rom smooth spline!)
+    final countryPath = _getCountryPath();
+    final foamPulse = math.sin(t * 2.2) * 3.5;
+
+    // Animated outer shallow turquoise halo
     canvas.drawPath(
       countryPath,
       Paint()
         ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 58
-        ..color = biome.coastalShallow.withValues(alpha: 0.55),
+        ..strokeWidth = 64 + foamPulse * 1.4
+        ..color = biome.coastalShallow.withValues(alpha: 0.48),
+    );
+    // Gentle shoreline foam ribbon
+    canvas.drawPath(
+      countryPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 34 + foamPulse
+        ..color = Colors.white.withValues(alpha: 0.34),
     );
     // Warm sandy beach ring
     canvas.drawPath(
       countryPath,
       Paint()
         ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 22
+        ..strokeWidth = 20
         ..color = biome.sandBeach,
     );
-    // 3D cliff thickness
+    // Layered 2.5D cliff extrusion
     canvas.save();
-    canvas.translate(0, 14);
+    canvas.translate(0, 17);
+    canvas.drawPath(countryPath, Paint()..color = const Color(0x2E0F172A));
+    canvas.restore();
+    canvas.save();
+    canvas.translate(0, 13);
     canvas.drawPath(countryPath, Paint()..color = biome.landShadow);
+    canvas.restore();
+    canvas.save();
+    canvas.translate(0, 6.5);
+    canvas.drawPath(countryPath, Paint()..color = Color.lerp(biome.landShadow, biome.landBase, 0.45)!);
     canvas.restore();
 
     // Sunlit country surface gradient fill
     final bounds = countryPath.getBounds();
     final landGrad = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
       colors: [biome.landHighlight, biome.landBase],
     ).createShader(bounds);
     canvas.drawPath(countryPath, Paint()..shader = landGrad);
 
-    // Persistent previously-conquered territory overlay (clipped cleanly to country!)
+    canvas.save();
+    canvas.clipPath(countryPath);
+    canvas.drawPath(
+      countryPath.shift(const Offset(2.5, 2.5)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 8.0
+        ..color = Colors.white.withValues(alpha: 0.24),
+    );
+
+    // Persistent previously-conquered territory overlay
     if (!engine.permanentSmoothPath.getBounds().isEmpty) {
-      canvas.save();
-      canvas.clipPath(countryPath);
       canvas.drawPath(
         engine.permanentSmoothPath,
-        Paint()..color = const Color(0xFF2E9BFF).withValues(alpha: 0.24),
+        Paint()..color = const Color(0xFF2E9BFF).withValues(alpha: 0.22),
       );
       canvas.drawPath(
         engine.permanentSmoothPath,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.2
-          ..color = const Color(0xFF1B6EC2).withValues(alpha: 0.55),
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 2.8
+          ..color = const Color(0xFF1B6EC2).withValues(alpha: 0.48),
       );
-      canvas.restore();
     }
 
-    // Subtle etched coastline ink border
-    canvas.drawPath(
-      countryPath,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 5.5
-        ..color = const Color(0xFF1F2436).withValues(alpha: 0.35),
-    );
-
-    // Subtle country name watermark etched inside center of landmass
+    // Subtle etched country name watermark
     final tp = TextPainter(
       text: TextSpan(
         text: engine.activeCountryName.toUpperCase(),
@@ -175,75 +201,149 @@ class GamePainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, Offset(bounds.center.dx - tp.width / 2, bounds.center.dy - tp.height / 2));
 
-    // Tiny decorative border pine/mountain hints safely inside coastal rim
     _drawMountain(canvas, Offset(bounds.left + bounds.width * 0.28, bounds.top + bounds.height * 0.24), biome.mountainBase, biome.mountainSnow);
     _drawPine(canvas, Offset(bounds.left + bounds.width * 0.72, bounds.top + bounds.height * 0.30), biome.treeColor);
     _drawPine(canvas, Offset(bounds.left + bounds.width * 0.66, bounds.top + bounds.height * 0.74), biome.treeColor);
 
-    // 4. Smooth 3D-Extruded Glossy Territory Islands (Marching-Squares + Chaikin!)
+    // 4. Smooth 2.5D Flowing Ribbon Territories (frustum-culled for 40-bot perf!)
     for (final ent in engine.entities) {
-      if (!ent.alive || ent.smoothBounds.isEmpty) continue;
+      if (!ent.alive || ent.smoothBounds.isEmpty || !ent.smoothBounds.overlaps(visibleWorld)) continue;
       final col = ent.color;
       final path = ent.smoothPath;
 
-      // Soft ambient drop shadow
       canvas.save();
-      canvas.translate(0, 11);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = const Color(0x300F172A)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
-      );
+      canvas.translate(0, 9.5);
+      canvas.drawPath(path, Paint()..color = const Color(0x280F172A));
       canvas.restore();
-
-      // Thick 3D clay wall extrusion
       canvas.save();
-      canvas.translate(0, 9);
+      canvas.translate(0, 7.5);
       canvas.drawPath(path, Paint()..color = col.deep);
       canvas.restore();
       canvas.save();
-      canvas.translate(0, 4.5);
-      canvas.drawPath(path, Paint()..color = Color.lerp(col.deep, col.fill, 0.45)!);
+      canvas.translate(0, 3.8);
+      canvas.drawPath(path, Paint()..color = Color.lerp(col.deep, col.fill, 0.50)!);
       canvas.restore();
 
-      // Glossy top surface (slightly translucent so continent texture subtly shines through!)
       canvas.save();
       canvas.clipPath(path);
       final grad = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [
-          col.light.withValues(alpha: 0.92),
-          col.fill.withValues(alpha: 0.88),
-        ],
+        colors: [col.light.withValues(alpha: 0.94), col.fill.withValues(alpha: 0.90)],
       ).createShader(ent.smoothBounds);
       canvas.drawRect(ent.smoothBounds, Paint()..shader = grad);
-
-      // Seamless skin pattern overlay
       drawTerritoryPattern(canvas, ent.smoothBounds, ent.patternId, col);
+      canvas.drawPath(
+        path.shift(const Offset(1.5, 1.5)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = 4.6
+          ..color = Colors.white.withValues(alpha: 0.24),
+      );
       canvas.restore();
 
-      // Crisp specular outer rim
       canvas.drawPath(
         path,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round
           ..strokeWidth = 3.2
-          ..color = col.rim.withValues(alpha: 0.88),
+          ..color = col.rim.withValues(alpha: 0.90),
       );
     }
 
+    // 4b. Liquid-Paint Capture Wave Animations (strictly inside awarded deltaPath!)
+    for (final anim in engine.captureAnims) {
+      if (!anim.deltaBounds.overlaps(visibleWorld)) continue;
+      final rawP = anim.progress;
+      final eased = 1.0 - math.pow(1.0 - rawP, 3.0).toDouble();
+      final waveRadius = anim.maxRadius * eased;
+      final settleAlpha = (1.0 - rawP).clamp(0.0, 1.0);
+
+      canvas.save();
+      canvas.clipPath(anim.deltaPath);
+      final veilPath = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(anim.deltaBounds.inflate(8))
+        ..addOval(Rect.fromCircle(center: anim.origin, radius: waveRadius));
+      canvas.save();
+      canvas.clipPath(veilPath);
+      canvas.drawRect(anim.deltaBounds.inflate(10), Paint()..shader = landGrad);
+      canvas.restore();
+
+      final sheenGrad = RadialGradient(
+        center: Alignment(
+          ((anim.origin.dx - anim.deltaBounds.center.dx) / math.max(1.0, anim.deltaBounds.width * 0.5)).clamp(-2.0, 2.0),
+          ((anim.origin.dy - anim.deltaBounds.center.dy) / math.max(1.0, anim.deltaBounds.height * 0.5)).clamp(-2.0, 2.0),
+        ),
+        radius: 1.4,
+        colors: [
+          Colors.white.withValues(alpha: 0.36 * settleAlpha),
+          anim.lightColor.withValues(alpha: 0.20 * settleAlpha),
+          Colors.transparent,
+        ],
+      ).createShader(anim.deltaBounds.inflate(16));
+      canvas.drawCircle(anim.origin, waveRadius, Paint()..shader = sheenGrad);
+
+      if (settleAlpha > 0.04) {
+        canvas.drawCircle(
+          anim.origin,
+          waveRadius,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 9.0 * settleAlpha + 2.5
+            ..color = Colors.white.withValues(alpha: 0.62 * settleAlpha)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+        );
+        canvas.drawCircle(
+          anim.origin,
+          waveRadius,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.8
+            ..color = anim.rimColor.withValues(alpha: 0.78 * settleAlpha),
+        );
+      }
+      canvas.restore();
+
+      if (settleAlpha > 0.06) {
+        canvas.drawPath(
+          anim.deltaPath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeJoin = StrokeJoin.round
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 4.4 * settleAlpha + 1.2
+            ..color = Colors.white.withValues(alpha: 0.50 * settleAlpha),
+        );
+      }
+    }
+
+    canvas.restore(); // End country surface clip
+
+    // Crisp continuous navy-tinted coastline ink border
+    canvas.drawPath(
+      countryPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 5.0
+        ..color = const Color(0xFF1F2436).withValues(alpha: 0.38),
+    );
+
     // 5. Shockwaves & Capture Ripples
     for (final s in engine.shockwaves) {
+      if (!visibleWorld.inflate(s.maxRadius).contains(s.pos)) continue;
       canvas.drawCircle(
         s.pos,
         s.radius,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 6.0
-          ..color = s.color.withValues(alpha: s.alpha.clamp(0, 1)),
+          ..strokeWidth = 5.0
+          ..color = s.color.withValues(alpha: (s.alpha * 0.68).clamp(0, 1)),
       );
     }
 
@@ -277,20 +377,22 @@ class GamePainter extends CustomPainter {
       );
     }
 
-    // 8. Smooth 3D Ribbon Trails
+    // 8. Smooth Catmull-Rom Ribbon Trails
     for (final ent in engine.entities) {
       if (!ent.alive || ent.trail.isEmpty) continue;
       drawRibbonTrail(canvas, ent.trail, ent.pos, ent.trailId, ent.color, t);
     }
 
-    // 9. Dash Afterimages
+    // 9. Boost / Glide Motion Afterimages
     for (final a in engine.afterimages) {
+      if (!visibleWorld.contains(a.pos)) continue;
+      final f = (a.life / a.maxLife).clamp(0.0, 1.0);
       canvas.save();
       canvas.translate(a.pos.dx, a.pos.dy);
       canvas.rotate(a.angle);
       canvas.drawRRect(
-        RRect.fromRectAndRadius(const Rect.fromLTWH(-14, -13, 28, 26), const Radius.circular(9)),
-        Paint()..color = a.color.withValues(alpha: (a.life / a.maxLife) * 0.42),
+        RRect.fromRectAndRadius(const Rect.fromLTWH(-18, -11, 32, 22), const Radius.circular(11)),
+        Paint()..color = a.color.withValues(alpha: f * 0.36),
       );
       canvas.restore();
     }
@@ -306,43 +408,109 @@ class GamePainter extends CustomPainter {
       _drawStarText(canvas, pos, pu.icon, 16, Colors.white);
     }
 
-    // 11. Entities (Player rendered last on top!)
+    // 11. Entities (frustum-culled, player prominent & drawn last on top!)
     final lb = engine.getLeaderboard();
     final leaderId = lb.isNotEmpty ? lb.first.id : -1;
     final ordered = [...engine.entities]..sort((a, b) => a.isPlayer ? 1 : (b.isPlayer ? -1 : 0));
 
     for (final ent in ordered) {
-      if (!ent.alive) continue;
+      if (!ent.alive || (!ent.isPlayer && !visibleWorld.contains(ent.pos))) continue;
+      final renderR = ent.isPlayer ? GameEngine.playerRenderRadius : GameEngine.botRenderRadius;
+      final runBob = math.sin(ent.runPhase * 2.2) * (ent.isPlayer ? 2.4 : 1.6);
+
       canvas.save();
       canvas.translate(ent.pos.dx, ent.pos.dy);
 
-      // Shield bubble
-      if (ent.shieldTimer > 0) {
-        final sp = 0.5 + 0.5 * math.sin(t * 7);
-        canvas.drawCircle(Offset.zero, 28 + sp * 2.5, Paint()..color = const Color(0x28F59E0B));
+      // Subtle high-visibility halo under player character (independent of collision!)
+      if (ent.isPlayer) {
+        final ringPulse = 0.5 + 0.5 * math.sin(t * 3.5);
         canvas.drawCircle(
           Offset.zero,
-          28 + sp * 2.5,
+          renderR + 6 + ringPulse * 2.0,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3.2
+            ..color = Colors.white.withValues(alpha: 0.78),
+        );
+        canvas.drawCircle(
+          Offset.zero,
+          renderR + 8 + ringPulse * 2.0,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6
+            ..color = ent.color.deep.withValues(alpha: 0.55),
+        );
+      }
+
+      // Shield & freeze status rings
+      if (ent.shieldTimer > 0) {
+        final sp = 0.5 + 0.5 * math.sin(t * 7);
+        canvas.drawCircle(Offset.zero, renderR + 9 + sp * 2.5, Paint()..color = const Color(0x28F59E0B));
+        canvas.drawCircle(
+          Offset.zero,
+          renderR + 9 + sp * 2.5,
           Paint()..style = PaintingStyle.stroke..strokeWidth = 3.5..color = const Color(0xFFF59E0B),
         );
       }
-      // Freeze crystal ring
       if (ent.freezeTimer > 0) {
         canvas.drawCircle(
           Offset.zero,
-          26,
+          renderR + 7,
           Paint()..style = PaintingStyle.stroke..strokeWidth = 3.5..color = const Color(0xFF38BDF8),
         );
       }
 
+      // Outer-boundary glide & boost directional speed streaks
+      final streakStrength = math.max(ent.glideBlend * 0.75, ent.boostIntensity);
+      if (streakStrength > 0.20) {
+        canvas.save();
+        canvas.rotate(ent.angle);
+        final sa = (streakStrength * 0.80).clamp(0.0, 0.80);
+        final spPaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 2.8 + ent.boostIntensity * 1.4
+          ..color = Colors.white.withValues(alpha: sa);
+        final off = (t * (90 + ent.boostIntensity * 110)) % 14;
+        final len = 14.0 + ent.boostIntensity * 18.0;
+        canvas.drawLine(Offset(-renderR - off, -13), Offset(-renderR - off - len, -13), spPaint);
+        canvas.drawLine(Offset(-renderR - off * 0.75, 13), Offset(-renderR - off * 0.75 - len, 13), spPaint);
+        if (ent.boostIntensity > 0.30) {
+          canvas.drawArc(
+            Rect.fromCircle(center: Offset.zero, radius: renderR + 7),
+            -0.85,
+            1.70,
+            false,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 4.0
+              ..color = ent.color.light.withValues(alpha: sa),
+          );
+        }
+        canvas.restore();
+      }
+
+      // 2.5D character sprite with velocity-synced bob, turning lean & boost anticipation/stretch!
       canvas.save();
-      canvas.rotate(ent.angle);
-      drawSkinPuck(canvas, ent.skinId, ent.color, radius: 19, time: t, squash: ent.squash, blink: ent.blinking);
+      canvas.translate(0, runBob);
+      canvas.rotate(ent.angle + ent.turnLean * 0.14);
+      drawSkinPuck(
+        canvas,
+        ent.skinId,
+        ent.color,
+        radius: renderR,
+        time: t,
+        squash: ent.squash,
+        blink: ent.blinking,
+        scaleX: ent.boostScaleX,
+        scaleY: ent.boostScaleY,
+      );
       canvas.restore();
 
       // Leader Crown floating above #1
       if (ent.id == leaderId) {
-        _drawStarText(canvas, const Offset(0, -34), '👑', 19, Colors.white);
+        _drawStarText(canvas, Offset(0, -renderR - 18), '👑', 19, Colors.white);
       }
 
       // Crisp rounded nameplate pill
@@ -350,25 +518,27 @@ class GamePainter extends CustomPainter {
         text: TextSpan(
           text: ent.name,
           style: TextStyle(
-            fontSize: ent.isPlayer ? 12.5 : 11.5,
-            fontWeight: FontWeight.w800,
+            fontSize: ent.isPlayer ? 13.0 : 11.0,
+            fontWeight: FontWeight.w900,
             color: const Color(0xFF0F172A),
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
+      final pillY = renderR + 15;
       final pill = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: const Offset(0, 32), width: namePainter.width + 14, height: 18),
+        Rect.fromCenter(center: Offset(0, pillY), width: namePainter.width + 14, height: 18),
         const Radius.circular(9),
       );
-      canvas.drawRRect(pill, Paint()..color = Colors.white.withValues(alpha: ent.isPlayer ? 0.94 : 0.78));
-      namePainter.paint(canvas, Offset(-namePainter.width / 2, 32 - namePainter.height / 2));
+      canvas.drawRRect(pill, Paint()..color = Colors.white.withValues(alpha: ent.isPlayer ? 0.96 : 0.78));
+      namePainter.paint(canvas, Offset(-namePainter.width / 2, pillY - namePainter.height / 2));
 
       canvas.restore();
     }
 
-    // 12. Particles
+    // 12. Particles (frustum-culled)
     for (final pt in engine.particles) {
+      if (!visibleWorld.contains(pt.pos)) continue;
       canvas.drawCircle(
         pt.pos,
         pt.radius * (pt.life / pt.maxLife).clamp(0.2, 1.0),
@@ -408,6 +578,29 @@ class GamePainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.48),
     );
     canvas.restore();
+
+    // Subtle screen-space radial speed lines during player boost bursts!
+    if (p != null && p.alive && p.boostIntensity > 0.25 && engine.phase == MatchPhase.playing) {
+      final speedAlpha = ((p.boostIntensity - 0.25) * 0.32).clamp(0.0, 0.24);
+      final linePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 2.4
+        ..color = Colors.white.withValues(alpha: speedAlpha);
+      final cx = size.width * 0.5;
+      final cy = size.height * 0.5;
+      final maxR = math.sqrt(cx * cx + cy * cy);
+      for (var i = 0; i < 12; i++) {
+        final ang = (i * math.pi * 2 / 12) + math.sin(t * 9 + i) * 0.05;
+        final r0 = maxR * (0.68 + ((t * 3 + i * 0.17) % 0.14));
+        final r1 = maxR * 1.02;
+        canvas.drawLine(
+          Offset(cx + math.cos(ang) * r0, cy + math.sin(ang) * r0),
+          Offset(cx + math.cos(ang) * r1, cy + math.sin(ang) * r1),
+          linePaint,
+        );
+      }
+    }
 
     // Subtle danger edge vignette when rival approaches exposed trail
     if (engine.dangerLevel > 0.06) {
